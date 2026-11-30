@@ -54,8 +54,9 @@ private:
   // Total histogram counts  
   uint64_t total_window = 0; // Window histogram
   uint64_t total_all = 0; // All
+  uint64_t overflow_total = 0;  // samples above max_adc since start of run
 
-  // Buffer histrogram variables
+  // Buffer histogram variables
   std::vector<std::vector<uint64_t>> per_buffer_hists;
   std::size_t window_index = 0;
 
