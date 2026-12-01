@@ -96,7 +96,7 @@ void Baseline::calc_baseline(std::shared_ptr<DataStruct>& buffer)
 		int bin = int((sample - min_adc) * invw);
 
 		// Catch sample exactly at max_adc
-		if(bin = nbins) bin = nbins - 1;
+		if(bin == nbins) bin = nbins - 1;
 
 		// Add to histograms
 		++per_buffer_hists[window_index][bin];
