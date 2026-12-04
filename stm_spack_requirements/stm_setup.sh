@@ -49,11 +49,13 @@ success() { log "[SUCCESS] $*" "$GREEN"; }
 # ----------------------------------------------------------------------------
 
 read -r -d '' HOST_MAPPINGS <<'EOF'
-mu2edaq11.fnal.gov   mu2edaq11-data.fnal.gov   mu2edaq13-ctrl.fnal.gov
-mu2edaq13.fnal.gov   mu2edaq13-data.fnal.gov   mu2edaq13-ctrl.fnal.gov
-mu2e-stm-01.fnal.gov mu2e-stm-01.fnal.gov      mu2e-dl-01.fnal.gov
-mu2e-stm-02.fnal.gov mu2e-stm-02.fnal.gov      mu2e-dl-01.fnal.gov
-mu2e-dl-01.fnal.gov  mu2e-dl-01.fnal.gov       mu2e-dl-01.fnal.gov
+mu2edaq11.fnal.gov   mu2edaq11-data.fnal.gov     mu2edaq13-ctrl.fnal.gov
+mu2edaq13.fnal.gov   mu2edaq13-data.fnal.gov     mu2edaq13-ctrl.fnal.gov
+mu2e-stm-01.fnal.gov mu2e-stm-01-data.fnal.gov   mu2e-dl-01-data.fnal.gov
+mu2e-stm-02.fnal.gov mu2e-stm-02-data.fnal.gov   mu2e-dl-01-data.fnal.gov
+mu2e-dl-01.fnal.gov  mu2e-dl-01-data.fnal.gov    mu2e-dl-01-data.fnal.gov
+mu2e-mgr-01.fnal.gov mu2e-mgr-01-data.fnal.gov   mu2e-mgr-01-data.fnal.gov
+mu2e-cfo-01.fnal.gov mu2e-cfo-01-data.fnal.gov   mu2e-cfo-01-data.fnal.gov
 EOF
 
 # ----------------------------------------------------------------------------
@@ -108,26 +110,36 @@ SPACK_DIR="$SCRIPT_DIR"
 # ----------------------------------------------------------------------------
 # STMDAQ paths
 # ----------------------------------------------------------------------------
-
+# STM libs: old mrb-style local/install if present, else the spack env view
+if [ -e "$SPACK_DIR/local/install/lib/libSTMDAQSupervisor.so" ]; then
+	export OTSDAQ_MU2E_STM_LIB="$SPACK_DIR/local/install/lib"
+else
+	export OTSDAQ_MU2E_STM_LIB="$SPACK_DIR/spack/var/spack/environments/tdaq-develop/.spack-env/view/lib"
+fi
 export STMDAQ_ROOT="$SPACK_DIR/srcs/otsdaq-mu2e-stm/Mu2e-STMDAQ"
 export STMDAQ="$(dirname "$STMDAQ_ROOT")"
 
 success "STMDAQ_ROOT set to: $STMDAQ_ROOT"
 
-export XML_PATH="$STMDAQ_ROOT/config"
-export STM_XML="$STMDAQ_ROOT/config/xml/master.xml"
-export LOG_DIR="$STMDAQ_ROOT/log"
+export XML_PATH="$STMDAQ_ROOT/config/xml/"
+#export STM_XML="$STMDAQ_ROOT/config/xml/master.xml"
+export STM_XML="$otsdir/Data_$subsystem/ARTDAQConfigurations/master.xml"
+#export LOG_DIR="$STMDAQ_ROOT/log"
+export LOG_DIR="$otsdir/Data_$subsystem/Logs/stmdaq"
+export STM_DQM="$STMDAQ_ROOT/dqm/app.py"
+export STM_DQM_LOG="$otsdir/Data_$subsystem/Logs/stmdqm"
 
 # ----------------------------------------------------------------------------
 # Library paths (two roots, composed once)
 # ----------------------------------------------------------------------------
 
-export CACTUS_ROOT=/opt/cactus
+#export CACTUS_ROOT=/opt/cactus
 
 STM_LIB_DIR="$STMDAQ_ROOT/build/lib"
 CACTUS_LIB_DIR="$CACTUS_ROOT/lib"
 
 export LD_LIBRARY_PATH="$STM_LIB_DIR:$CACTUS_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+#export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$STM_LIB_DIR:$CACTUS_LIB_DIR"
 
 # ----------------------------------------------------------------------------
 # Python environment (DQM)
@@ -136,8 +148,20 @@ export LD_LIBRARY_PATH="$STM_LIB_DIR:$CACTUS_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBR
 PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' \
          2>/dev/null || echo "3.9")
 
-export PYTHONPATH="/usr/lib64/python${PY_VER}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-export PYTHONPATH="/home/mu2estm/.local/lib/python${PY_VER}/site-packages:$PYTHONPATH"
+#pip3 install dash
+
+#export PYTHONPATH="/usr/lib64/python${PY_VER}/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+#export PYTHONPATH="/home/mu2estm/.local/lib/python${PY_VER}/site-packages:$PYTHONPATH"
+
+#command to kill badly closed DQMS
+alias dqmk='pgrep -f app.py | xargs kill -9'
+info "Run 'dqmk' to kill all STM DQMs"
+alias dqms='ps aux | grep app.py'
+info "Run 'dqms' to show all STM DQM processes"
+
+
+
+
 
 # ----------------------------------------------------------------------------
 # Done
