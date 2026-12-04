@@ -212,9 +212,7 @@ std::string detectorName(int ch)
 
 // Path to read json from
 std::string STMDQMJsonProducer::makeJsonPath(int ch) const
-{
-	return cfg_.jsonBasePath() + "stm_" + detectorName(ch) + ".json";
-}
+{ return cfg_.jsonBasePath() + "stm_" + detectorName(ch) + ".json"; }
 
 // Path to read logs from
 std::string STMDQMJsonProducer::makeLogPath(int ch, int run) const

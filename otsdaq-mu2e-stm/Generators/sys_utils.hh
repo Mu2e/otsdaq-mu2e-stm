@@ -147,9 +147,7 @@ struct CPUUsage
 {
 	uint64_t user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0;
 	uint64_t total() const
-	{
-		return user + nice + system + idle + iowait + irq + softirq;
-	}
+	{ return user + nice + system + idle + iowait + irq + softirq; }
 	uint64_t active() const { return total() - idle - iowait; }
 };
 
