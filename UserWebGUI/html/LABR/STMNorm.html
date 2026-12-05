@@ -1,0 +1,831 @@
+<!DOCTYPE HTML>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>STM DQM - Normalization</title>
+
+    <link href="/WebPath/css/fonts.css?family=Comfortaa:400" rel="stylesheet">
+    <link href="/WebPath/css/fonts.css?family=Inconsolata:400" rel="stylesheet">
+
+    <link href="../../css/stm_layout.css" rel="stylesheet">
+    <link href="../../css/stm_dqm.css" rel="stylesheet">
+
+    <!-- Chart.js pinned to a major-4 release; the annotation plugin is not used on this page
+         (annotation 1.x targets Chart.js 3 and does not work with the unpinned latest 4.x). -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../../js/stm_dqm.js"></script>
+
+    <script>
+      (function() {
+          const theme = localStorage.getItem("theme") || "dark";
+          if (theme === "light") document.documentElement.classList.add("light");
+      })();
+    </script>
+
+    <style>
+      .line-table {
+        width:100%;
+        min-width:620px;
+        border-collapse:collapse;
+        font-family:Inconsolata, monospace;
+      }
+      .line-table th,
+      .line-table td {
+        padding:9px 8px;
+        border-bottom:1px solid var(--border);
+        text-align:center;
+      }
+      .line-table th { opacity:0.8; font-size:12px; }
+
+      .metric-grid {
+        display:grid;
+        grid-template-columns:repeat(4, 1fr);
+        gap:15px;
+      }
+      .metric {
+        background:var(--bg-nav);
+        border:1px solid var(--border);
+        border-radius:6px;
+        padding:14px;
+        text-align:center;
+      }
+      .metric .label { font-size:12px; opacity:0.7; margin-bottom:7px; }
+      .metric .number {
+        font-family:Inconsolata, monospace;
+        font-size:22px;
+        color:var(--text-accent);
+      }
+      .metric .sub { font-family:Inconsolata, monospace; font-size:12px; opacity:0.7; margin-top:4px; }
+
+      .hint { line-height:1.5; }
+
+      @media (max-width: 1100px) { .metric-grid { grid-template-columns:repeat(2, 1fr); } }
+      @media (max-width: 700px)  { .metric-grid { grid-template-columns:1fr; } }
+
+      .spectrum-row {
+        display:grid;
+        grid-template-columns:minmax(0, 2.15fr) minmax(280px, 1fr);
+        gap:15px;
+        align-items:stretch;
+        margin-bottom:15px;
+      }
+      .spectrum-controls {
+        display:flex; justify-content:flex-end; align-items:center;
+        gap:14px; margin:4px 0 8px; font-size:12px;
+      }
+      .spectrum-controls label {
+        display:flex; align-items:center; gap:5px; cursor:pointer; user-select:none;
+      }
+      .spectrum-controls input { accent-color:var(--accent); }
+
+      .spectrum-card { min-width:0; }
+      .spectrum-card canvas { width:100% !important; height:520px !important; }
+      .peak-selector-row { display:flex; align-items:center; gap:10px; margin:8px 0 12px; }
+      .peak-selector-row label { font-size:13px; font-weight:600; }
+      .peak-select {
+        flex:1; min-width:0; padding:7px 9px;
+        border:1px solid var(--border); border-radius:5px;
+        background:var(--bg-nav); color:var(--text-main);
+      }
+      .peak-chart-wrap { position:relative; height:310px; }
+      /* One table per row: side by side they need horizontal scrolling. */
+      .norm-tables-row {
+        display:grid;
+        grid-template-columns:minmax(0, 1fr);
+        gap:15px;
+      }
+      .norm-tables-row .card { min-width:0; }
+      .history-wrap { position:relative; height:300px; }
+      @media (max-width: 1050px) {
+        .spectrum-row { grid-template-columns:minmax(0, 1.6fr) minmax(250px, 1fr); }
+        .spectrum-card canvas { height:460px !important; }
+      }
+      @media (max-width: 800px) {
+        .spectrum-row, .norm-tables-row { grid-template-columns:1fr; }
+        .peak-chart-wrap { height:280px; }
+      }
+
+      .table-wrap { overflow-x:auto; }
+      .snapshot-status {
+        margin-top:12px;
+        padding:10px 12px;
+        border:1px solid var(--border);
+        border-radius:6px;
+        background:var(--bg-nav);
+        font-family:Inconsolata, monospace;
+      }
+      .snapshot-status.success { border-left:4px solid #2e9d62; }
+      .snapshot-status.warning { border-left:4px solid #c49a35; }
+      .snapshot-status.error   { border-left:4px solid #c64b4b; }
+    </style>
+  </head>
+
+  <body>
+
+    <div id="banner" class="banner ok">System OK</div>
+
+    <!-- Detector-specific labels/links are filled in from getDetector(), so the
+         same file works as html/HPGE/STMNorm.html and html/LABR/STMNorm.html. -->
+    <div class="sidebar">
+      <h2 id="sidebarTitle">HPGe DQM</h2>
+
+      <div class="nav">
+        <div id="themeToggle" class="theme-toggle" onclick="toggleTheme()">
+          <i id="themeIcon" data-lucide="moon"></i><span id="themeText">Dark Mode</span>
+        </div>
+
+        <div id="soundToggle" class="theme-toggle" onclick="toggleMute()">
+          <i id="soundIcon" data-lucide="volume-2"></i><span id="soundText">Sound ON</span>
+        </div>
+
+        <a class="home-link" href="../STMMain.html">
+          <i data-lucide="home"></i> Home
+        </a>
+
+        <a id="switchDetector" href="../STMLABR.html">
+          <i data-lucide="repeat"></i> <span id="switchDetectorText">Switch to LaBr</span>
+        </a>
+
+        <a href="STMOverview.html">Overview</a>
+        <a href="STMTrends.html">Trends</a>
+        <a href="STMTiming.html">Timing</a>
+        <a href="STMCorrelation.html">Correlation</a>
+        <a href="STMIntegrity.html">Integrity</a>
+        <a href="STMAlarms.html">Alarms</a>
+
+        <div class="sec-label">SPECTRA</div>
+
+        <a href="STMSpectra.html">
+          <i data-lucide="activity"></i> Spectrum
+        </a>
+        <a class="active" href="STMNorm.html">
+          <i data-lucide="scale"></i> Normalization
+        </a>
+      </div>
+    </div>
+
+    <div class="main">
+      <h1>STM Normalization</h1>
+      <div id="snapshotInfo" style="opacity:0.6; font-size:12px;">Waiting for completed subrun...</div>
+
+      <div class="card">
+        <h3>Run status and normalization factors</h3>
+        <div class="metric-grid">
+          <div class="metric">
+            <div class="label">Run / completed subrun</div>
+            <div class="number" id="runSubrun">--</div>
+          </div>
+          <div class="metric">
+            <div class="label">Run <span class="stm-nsym">N<sub>μ</sub></span> (cumulative)</div>
+            <div class="number" id="runNmu">--</div>
+            <div class="sub" id="runNmuSub"></div>
+          </div>
+          <div class="metric">
+            <div class="label">Latest subrun <span class="stm-nsym">N<sub>μ</sub></span></div>
+            <div class="number" id="subrunNmu">--</div>
+            <div class="sub" id="subrunNmuSub"></div>
+          </div>
+          <div class="metric">
+            <div class="label">Calibration</div>
+            <div class="number" id="calibrationStatus">--</div>
+            <div class="sub" id="validationCheck"></div>
+          </div>
+        </div>
+        <div id="runNormStatus" class="snapshot-status">Run status: waiting for data.</div>
+        <div id="subrunNormStatus" class="snapshot-status">Subrun status: waiting for data.</div>
+        <div id="factorSummary" class="hint" style="margin-top:14px;"></div>
+        <div id="calibrationSummary" class="hint" style="margin-top:12px;"></div>
+      </div>
+
+      <!-- Row 1: cumulative run spectrum with per-line diagnostics -->
+      <div class="spectrum-row">
+        <div class="card spectrum-card">
+          <h3>Run spectrum — cumulative</h3>
+          <div class="spectrum-controls">
+            <label><input type="checkbox" id="runLogY"> Log Y axis</label>
+          </div>
+          <div class="hint" id="runSpectrumInfo">Waiting for run snapshot...</div>
+          <canvas id="runSpectrumChart"></canvas>
+        </div>
+        <div class="card">
+          <h3>Run peak diagnostics</h3>
+          <div class="peak-selector-row">
+            <label for="runPeakSelect">Peak</label>
+            <select id="runPeakSelect" class="peak-select">
+              <!-- filled from the snapshot's line set (BEAM or SOURCE) by updateLineSelectors -->
+            </select>
+          </div>
+          <div class="peak-chart-wrap"><canvas id="runPeakChart"></canvas></div>
+          <div class="hint" id="runPeakInfo"></div>
+        </div>
+      </div>
+
+      <!-- Row 2: latest completed subrun spectrum and diagnostics -->
+      <div class="spectrum-row">
+        <div class="card spectrum-card">
+          <h3>Subrun spectrum — latest completed subrun</h3>
+          <div class="spectrum-controls">
+            <label><input type="checkbox" id="subrunLogY"> Log Y axis</label>
+          </div>
+          <div class="hint" id="subrunSpectrumInfo">Waiting for subrun snapshot...</div>
+          <canvas id="subrunSpectrumChart"></canvas>
+        </div>
+        <div class="card">
+          <h3>Subrun peak diagnostics</h3>
+          <div class="peak-selector-row">
+            <label for="subrunPeakSelect">Peak</label>
+            <select id="subrunPeakSelect" class="peak-select">
+              <!-- filled from the snapshot's line set (BEAM or SOURCE) by updateLineSelectors -->
+            </select>
+          </div>
+          <div class="peak-chart-wrap"><canvas id="subrunPeakChart"></canvas></div>
+          <div class="hint" id="subrunPeakInfo"></div>
+        </div>
+      </div>
+
+      <!-- Row 3: run and subrun normalisation tables -->
+      <div class="norm-tables-row">
+        <div class="card">
+          <h3>Run normalisation</h3>
+          <div id="runLineTable" class="table-wrap">Waiting for run normalization...</div>
+        </div>
+        <div class="card">
+          <h3>Subrun normalisation</h3>
+          <div id="subrunLineTable" class="table-wrap">Waiting for subrun normalization...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Run normalization history</h3>
+        <div class="history-wrap"><canvas id="historyChart"></canvas></div>
+        <div class="hint">
+          One point per completed subrun received while this page is open; cleared when the run changes.
+          The value is the cumulative run <span class="stm-nsym">N<sub>μ</sub></span> (not a rate)<span id="historyHintTail">; dashed lines show ±1σ</span>.
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // Snapshots come from STMSpectrumProducer via fetchNormalizationSnapshot()
+      // in stm_dqm.js (json/normalization/<detector>/latest.json -> subrun file).
+      const DETECTOR = getDetector();
+      const POLL_MS = 2000;
+      const MAX_HISTORY = 500;
+      const PEAK_COLORS = ["#ffcc00", "#ff6b6b", "#7ee787"];
+
+      let runSpectrumChart = null;
+      let subrunSpectrumChart = null;
+      let runPeakChart = null;
+      let subrunPeakChart = null;
+      let historyChart = null;
+      let latestSnapshot = null;
+      let lastSnapshotKey = null;
+      let lastSnapshotFetchedAt = null;
+      let historyRun = null;
+      let history = [];
+      let polling = false;
+
+      // ===== Helpers ========================================================
+      function getColors() {
+        const light = document.documentElement.classList.contains("light");
+        return {
+          text: light ? "#111" : "#eee",
+          grid: light ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.2)",
+          accent: "#00e5ff",
+          secondary: "#ffcc00",
+          model: light ? "#c2410c" : "#ff9f43"
+        };
+      }
+
+      function formatNumber(value, digits=2) {
+        if (value === null || value === undefined || value === "") return "--";
+        const n = Number(value);
+        if (!Number.isFinite(n)) return "--";
+        if (Math.abs(n) >= 1e6 || (Math.abs(n) > 0 && Math.abs(n) < 1e-3))
+          return n.toExponential(digits);
+        return n.toLocaleString(undefined, {maximumFractionDigits:digits});
+      }
+
+      function formatWithError(value, error, digits=3) {
+        const v = Number(value), e = Number(error);
+        if (!Number.isFinite(v)) return "--";
+        if (!Number.isFinite(e) || e <= 0) return formatNumber(v, digits);
+        return formatNumber(v, digits) + " ± " + formatNumber(e, 1);
+      }
+
+      // ===== Charts =========================================================
+      function axisStyle(c, title) {
+        return {
+          title:{display:!!title, text:title || "", color:c.text},
+          ticks:{color:c.text}, grid:{color:c.grid}
+        };
+      }
+
+      function makeSpectrumChart(canvasId, label) {
+        const c = getColors();
+        return new Chart(document.getElementById(canvasId), {
+          type:"line",
+          data:{datasets:[
+            {label, data:[], borderColor:c.accent, pointRadius:0, borderWidth:1.25, fill:false, stepped:"middle"},
+            {label:"Fit model", data:[], borderColor:c.model, pointRadius:0, borderWidth:1.5,
+             borderDash:[6,3], fill:false}
+          ]},
+          options:{
+            responsive:true,
+            maintainAspectRatio:false,
+            animation:false,
+            parsing:false,
+            normalized:true,
+            interaction:{mode:"nearest", axis:"x", intersect:false},
+            scales:{
+              x:{type:"linear", ...axisStyle(c, "Energy (keV)")},
+              y:{type:"linear", ...axisStyle(c, "Counts / bin")}
+            },
+            plugins:{legend:{labels:{color:c.text}}}
+          }
+        });
+      }
+
+      function makePeakChart(canvasId) {
+        const c = getColors();
+        return new Chart(document.getElementById(canvasId), {
+          type:"line",
+          data:{datasets:[
+            {label:"Spectrum", data:[], borderColor:c.accent, pointRadius:0, borderWidth:1.4, fill:false, stepped:"middle"},
+            {label:"Integration window", data:[], borderColor:c.secondary, pointRadius:0, borderWidth:2,
+             backgroundColor:"rgba(255,204,0,0.28)", fill:"origin", stepped:"middle", spanGaps:false, order:-1},
+            {label:"Fit model", data:[], borderColor:c.model, pointRadius:0, borderWidth:1.5,
+             borderDash:[6,3], fill:false}
+          ]},
+          options:{
+            responsive:true,
+            maintainAspectRatio:false,
+            animation:false,
+            parsing:false,
+            interaction:{mode:"nearest", axis:"x", intersect:false},
+            scales:{
+              x:{type:"linear", ...axisStyle(c, "ADC"), ticks:{color:c.text, font:{size:9}, maxTicksLimit:5}},
+              y:{type:"linear", ...axisStyle(c, ""), ticks:{color:c.text, font:{size:9}, maxTicksLimit:4}}
+            },
+            plugins:{legend:{labels:{color:c.text, boxWidth:12, font:{size:10}}}}
+          }
+        });
+      }
+
+      function buildCharts() {
+        const c = getColors();
+        runSpectrumChart = makeSpectrumChart("runSpectrumChart", "Run cumulative spectrum");
+        subrunSpectrumChart = makeSpectrumChart("subrunSpectrumChart", "Latest subrun spectrum");
+        runPeakChart = makePeakChart("runPeakChart");
+        subrunPeakChart = makePeakChart("subrunPeakChart");
+        historyChart = new Chart(document.getElementById("historyChart"), {
+          type:"line",
+          data:{labels:[], datasets:[
+            {label:"Cumulative run Nμ", data:[], borderColor:c.accent, pointRadius:2, borderWidth:2, fill:false},
+            {label:"+1σ", data:[], borderColor:c.accent, pointRadius:() => currentMode === "SOURCE" ? 2 : 0, borderWidth:1, borderDash:[4,4], fill:false},
+            {label:"−1σ", data:[], borderColor:c.accent, pointRadius:0, borderWidth:1, borderDash:[4,4], fill:false}
+          ]},
+          options:{
+            responsive:true,
+            maintainAspectRatio:false,
+            animation:false,
+            scales:{
+              x:axisStyle(c, "Completed subrun"),
+              y:{...axisStyle(c, "Cumulative Nμ"), ticks:{color:c.text, callback:v => formatNumber(v, 3)}}
+            },
+            plugins:{legend:{labels:{color:c.text, filter:item => item.datasetIndex === 0}}}
+          }
+        });
+        // stm_dqm.js toggleTheme() recolours every chart in window.charts
+        // through applyThemeToChart(), which this page provides below.
+        window.charts = [runSpectrumChart, subrunSpectrumChart, runPeakChart, subrunPeakChart, historyChart];
+      }
+
+      function applyThemeToChart(chart) {
+        if (!chart) return;
+        const c = getColors();
+        for (const axis of Object.values(chart.options.scales || {})) {
+          if (axis.ticks) axis.ticks.color = c.text;
+          if (axis.grid) axis.grid.color = c.grid;
+          if (axis.title) axis.title.color = c.text;
+        }
+        if (chart.options.plugins?.legend?.labels) chart.options.plugins.legend.labels.color = c.text;
+        chart.update("none");
+      }
+
+      // ===== Spectrum views =================================================
+      function updateSpectrumChart(chart, spectrum) {
+        if (!spectrum || !Array.isArray(spectrum.histogram)) return;
+        const w = Number(spectrum.adc_per_bin) || 1;
+        const hist = spectrum.histogram.map(v => Number(v) || 0);
+        const cal = stmCalibration(spectrum);
+        const xAt = i => cal ? cal.a * (i + 0.5) * w + cal.b : (i + 0.5) * w;
+
+        chart.data.datasets[0].data = hist.map((y, i) => ({x:xAt(i), y}));
+        const model = stmFitModel(spectrum);
+        chart.data.datasets[1].data = model ? model.map((y, i) => ({x:xAt(i), y})) : [];
+
+        // Show 50 keV-3 MeV when calibrated, otherwise the full ADC range.
+        chart.options.scales.x.min = cal ? 50 : 0;
+        chart.options.scales.x.max = cal ? 3000 : hist.length * w;
+        chart.options.scales.x.title.text = cal ?
+          "Energy (keV; 50–3000)" : "ADC (calibration unavailable; full range)";
+        chart.update("none");
+      }
+
+      function getLine(norm, energy) {
+        const lines = Array.isArray(norm?.lines) ? norm.lines : [];
+        return lines.find(line => Number(line.energy_keV) === Number(energy)) || null;
+      }
+
+      function updatePeakChart(chart, infoId, spectrum, norm, energy) {
+        const line = getLine(norm, energy);
+        const info = document.getElementById(infoId);
+        const clear = message => {
+          chart.data.datasets.forEach(ds => ds.data = []);
+          chart.update("none");
+          info.textContent = message;
+        };
+        if (!spectrum || !Array.isArray(spectrum.histogram) || !line) {
+          clear("No snapshot for this line yet.");
+          return;
+        }
+        if (!line.found || Number(line.high_bin) < Number(line.low_bin)) {
+          clear("Line not found: " + (line.fit_status || line.status || "unknown") + ".");
+          return;
+        }
+
+        const hist = spectrum.histogram;
+        const w = Number(spectrum.adc_per_bin) || 1;
+        const lo = Math.max(0, Number(line.low_bin));
+        const hi = Math.min(hist.length - 1, Number(line.high_bin));
+        const pad = Math.max(8, 2 * (hi - lo + 1));
+        const first = Math.max(0, lo - pad);
+        const last = Math.min(hist.length - 1, hi + pad);
+        const model = stmFitModel(spectrum);
+        const spec = [], windowData = [], modelData = [];
+        for (let i = first; i <= last; i++) {
+          const x = (i + 0.5) * w;
+          const y = Number(hist[i]) || 0;
+          spec.push({x, y});
+          windowData.push({x, y:(i >= lo && i <= hi) ? y : null});
+          if (model) modelData.push({x, y:model[i]});
+        }
+        chart.data.datasets[0].data = spec;
+        chart.data.datasets[1].data = windowData;
+        chart.data.datasets[2].data = modelData;
+        chart.options.scales.x.min = first * w;
+        chart.options.scales.x.max = (last + 1) * w;
+        chart.update("none");
+
+        info.textContent =
+          "Centre " + formatNumber(line.mean_adc, 2) + " ADC; σ " + formatNumber(line.sigma_adc, 2) +
+          " ADC; integration bins " + lo + "–" + hi +
+          "; net " + formatWithError(line.net, line.net_error, 0) +
+          "; " + formatNumber(line.significance, 1) + "σ.";
+      }
+
+      // ===== Tables and status ==============================================
+      function renderLineTable(elementId, norm) {
+        const target = document.getElementById(elementId);
+        if (!norm || !Array.isArray(norm.lines)) {
+          target.textContent = "Normalization values unavailable.";
+          return;
+        }
+        let html = '<table class="line-table"><thead><tr>' +
+          '<th>Line</th><th>Status</th><th>Fit</th><th>Peak ADC</th><th>σ ADC</th>' +
+          '<th>Gross</th><th>Background</th><th>Net</th>' +
+          '<th>Significance</th>' +
+          // SOURCE shows the integral (Net) only; the corrected per-line values stay in the JSON.
+          (currentMode === "SOURCE" ? '' : '<th>Nμ from line</th>') + '</tr></thead><tbody>';
+        for (const line of norm.lines) {
+          const nmuCell = line.contributes_to_nmu ?
+            formatWithError(line.nmu_contribution, line.nmu_contribution_error, 3) : 'diagnostic';
+          html += '<tr><td><b>' + escapeHtml(line.name) + '</b></td>' +
+            '<td>' + escapeHtml(line.status || '--') + '</td>' +
+            '<td>' + escapeHtml(line.fit_status || '--') + '</td>' +
+            '<td>' + (line.found ? formatNumber(line.mean_adc, 1) : '--') + '</td>' +
+            '<td>' + (line.found ? formatNumber(line.sigma_adc, 2) : '--') + '</td>' +
+            '<td>' + formatNumber(line.gross, 0) + '</td>' +
+            '<td>' + formatNumber(line.background, 1) +
+              (line.background_method === 'sideband' ? ' <span title="local fit unavailable: flat sideband average">(sideband)</span>' : '') + '</td>' +
+            '<td><b>' + formatWithError(line.net, line.net_error, 0) + '</b></td>' +
+            '<td>' + formatNumber(line.significance, 2) + '</td>' +
+            (currentMode === "SOURCE" ? '' : '<td>' + nmuCell + '</td>') + '</tr>';
+        }
+        html += '</tbody></table>';
+        target.innerHTML = html;
+      }
+
+      // Labels of the two normalization lines: "347 and 1809 keV" (BEAM) or
+      // "Cs-137 662 keV and Eu-152 344 keV" (SOURCE).
+      function normLinesText(normalization, joiner) {
+        const labels = stmLineSet({normalization}).norm.map(l => l.label);
+        return labels.length ? labels.join(joiner) : "normalization";
+      }
+
+      function statusMessage(status, normalization) {
+        if (currentMode === "SOURCE") {
+          switch (status) {
+            case "SUCCESS": return normLinesText(normalization, " and ") + " lines both significant.";
+            case "PARTIAL": return "Only one normalization line is significant.";
+            case "CALIBRATION_INVALID":
+              return "Source calibration not confirmed by the " + normLinesText(normalization, " / ") + " lines (" +
+                     (normalization?.calibration_status || "unknown") + "); integral counts may be off-peak.";
+          }
+        }
+        const nsym = stmNormSymbolText(currentMode);
+        switch (status) {
+          case "SUCCESS": return normLinesText(normalization, " and ") + " lines both significant; " + nsym + " is their weighted mean.";
+          case "PARTIAL": return "Only one normalization line is significant; " + nsym + " comes from that line.";
+          case "CALIBRATION_INVALID":
+            return "Source calibration not confirmed by the " + normLinesText(normalization, " / ") + " lines (" +
+                   (normalization?.calibration_status || "unknown") + "); " + nsym + " not computed.";
+          case "FIT_FAILED": return "Peak fit failed for a normalization line.";
+          case "INSUFFICIENT_DATA": return "Not enough counts in the normalization lines yet.";
+          case "BELOW_SIGNIFICANCE": return "Normalization lines below the significance threshold.";
+          case "NO_DATA": return "No events were recorded in this snapshot.";
+          default: return "Status information is unavailable.";
+        }
+      }
+
+      function statusClass(status) {
+        if (status === "SUCCESS") return "success";
+        if (status === "PARTIAL" || status === "BELOW_SIGNIFICANCE" ||
+            status === "INSUFFICIENT_DATA" || status === "NO_DATA") return "warning";
+        return "error";
+      }
+
+      function renderNormStatus(elementId, label, norm, normalization) {
+        const element = document.getElementById(elementId);
+        const status = norm?.status || "STATUS_UNAVAILABLE";
+        element.className = "snapshot-status " + statusClass(status);
+        element.textContent = label + ": " + status + " — " + statusMessage(status, normalization) +
+          " Counts: " + formatNumber(norm?.total_counts, 0) +
+          "; overflow " + formatNumber(norm?.overflow_counts, 0) +
+          "; zero-height " + formatNumber(norm?.zero_height_counts, 0) +
+          "; malformed PH payloads " + formatNumber(norm?.malformed_ph_payloads, 0) + ".";
+      }
+
+      function updateCalibrationAndFactors(snapshot) {
+        const normalization = snapshot.normalization || {};
+        const spectrum = snapshot.spectrum?.run || {};
+        const cal = normalization.calibration || spectrum.calibration || {};
+        const status = normalization.calibration_status || spectrum.calibration?.status || "unavailable";
+        document.getElementById("calibrationStatus").textContent = status;
+        // Per-line JSON keys carry the integer keV: validation_844, fwhm_keV_347,
+        // yield_347 ... in BEAM; validation_1332, fwhm_keV_662, yield_662 ... in SOURCE.
+        const lineSet = stmLineSet(snapshot);
+        const [n1, n2] = lineSet.norm;
+        const check = lineSet.check;
+        document.getElementById("validationCheck").textContent = check
+          ? check.label + " check: " + (normalization["validation_" + check.key] || "--")
+          : "";
+
+        const res = spectrum.resolution || {};
+        const fwhmText = lineSet.norm.map(l =>
+          formatNumber(res["fwhm_keV_" + l.key], 2) + " keV at " + l.label).join(", ");
+        document.getElementById("calibrationSummary").textContent =
+          "Calibration: E = " + formatNumber(cal.a, 6) + " × ADC + " + formatNumber(cal.b, 3) +
+          " keV (" + status + "). Resolution FWHM: " + fwhmText + ".";
+
+        const f = normalization.factors || {};
+        const pair = (prefix, digits) => n1 && n2
+          ? formatNumber(f[prefix + n1.key], digits) + "/" + formatNumber(f[prefix + n2.key], digits)
+          : "--";
+        const pairLabel = n1 && n2 ? n1.key + "/" + n2.key : "--";
+        document.getElementById("factorSummary").textContent =
+          (lineSet.mode === "SOURCE"
+            ? "SOURCE mode: the pages show the integral (net) counts of each line. The corrected " +
+              "values below are still computed and kept in the snapshot JSON for reference. "
+            : "") +
+          (lineSet.mode === "SOURCE" ? "Corrected N" : "Nμ") + " = net × pileup / (acceptance × algorithm eff. × peak eff. × yield). " +
+          "Integration ±" + formatNumber(normalization.integration_sigma, 1) + "σ; " +
+          "threshold " + formatNumber(normalization.significance_threshold, 1) + "σ; " +
+          "acceptance " + formatNumber(f.geometric_acceptance, 6) + "; " +
+          "algorithm eff. " + formatNumber(f.algorithm_efficiency, 4) + "; " +
+          "pileup " + formatNumber(f.pileup_correction, 4) + "; " +
+          "yield " + pairLabel + " " + pair("yield_", 3) + "; " +
+          "peak eff. " + pairLabel + " " + pair("efficiency_", 4) + ".";
+      }
+
+      function updateHistory(snapshot) {
+        const runNorm = snapshot.normalization?.run;
+        if (historyRun !== snapshot.run) {
+          history = [];
+          historyRun = snapshot.run;
+        }
+        if (historyMode !== currentMode) {
+          history = [];
+          historyMode = currentMode;
+        }
+        if (currentMode === "SOURCE") {
+          // One series per normalization line: its cumulative run integral (net) counts.
+          const integrals = stmLineIntegrals(runNorm, stmLineSet(snapshot));
+          if (integrals.every(x => x.net === null)) return;
+          history.push({label:String(snapshot.subrun), series:integrals.map(x => x.net)});
+          if (history.length > MAX_HISTORY) history.shift();
+          historyChart.data.labels = history.map(p => p.label);
+          integrals.forEach((x, k) => {
+            historyChart.data.datasets[k].label = "Cumulative " + x.label + " integral";
+            historyChart.data.datasets[k].data = history.map(p => p.series?.[k] ?? null);
+          });
+          historyChart.data.datasets[2].data = [];
+          historyChart.options.plugins.legend.labels.filter = item => item.datasetIndex < 2;
+          document.getElementById("historyHintTail").textContent =
+            "; solid " + integrals[0].label + ", dashed " + integrals[1].label;
+          historyChart.options.scales.y.title.text = "Cumulative integral counts";
+        } else {
+          const value = Number(runNorm?.nmu);
+          if (!Number.isFinite(value)) return;
+          const error = Number(runNorm?.nmu_error);
+          const e = Number.isFinite(error) ? error : 0;
+          history.push({label:String(snapshot.subrun), value, upper:value + e, lower:value - e});
+          if (history.length > MAX_HISTORY) history.shift();
+          historyChart.data.labels = history.map(p => p.label);
+          historyChart.data.datasets[0].label = "Cumulative run Nμ";
+          historyChart.data.datasets[1].label = "+1σ";
+          document.getElementById("historyHintTail").textContent = "; dashed lines show ±1σ";
+          historyChart.data.datasets[0].data = history.map(p => p.value);
+          historyChart.data.datasets[1].data = history.map(p => p.upper);
+          historyChart.data.datasets[2].data = history.map(p => p.lower);
+          historyChart.options.plugins.legend.labels.filter = item => item.datasetIndex === 0;
+          historyChart.options.scales.y.title.text = "Cumulative Nμ";
+        }
+        historyChart.options.scales.x.title.text = "Completed subrun (run " + snapshot.run + ")";
+        historyChart.update("none");
+      }
+
+      // Mode of the snapshot on display (BEAM or SOURCE); sets the Nμ / N_decays wording.
+      let currentMode = "BEAM";
+      let historyMode = null;
+
+      function renderSnapshot(snapshot) {
+        currentMode = stmLineSet(snapshot).mode;
+        stmApplyModeLabels(currentMode);
+        const spectrum = snapshot.spectrum || {};
+        const normalization = snapshot.normalization || {};
+        const runNorm = normalization.run;
+        const subrunNorm = normalization.subrun;
+        if (!spectrum.run || !spectrum.subrun || !runNorm || !subrunNorm) {
+          document.getElementById("snapshotInfo").textContent =
+            "Snapshot is missing spectrum.run/subrun or normalization.run/subrun.";
+          return;
+        }
+
+        document.getElementById("runSubrun").textContent = snapshot.run + " / " + snapshot.subrun;
+        // SOURCE: integral (net) counts per normalization line instead of the corrected N.
+        const integralsText = norm => stmLineIntegrals(norm, stmLineSet(snapshot))
+          .map(x => x.label + ": " + stmFormatCounts(x.net) +
+               (x.error !== null && x.error > 0 ? " ± " + stmFormatCounts(x.error) : "")).join("\n");
+        const integralsSub = "net counts (background subtracted, ±" +
+          formatNumber(normalization.integration_sigma, 1) + "σ)";
+        const source = currentMode === "SOURCE";
+        for (const id of ["runNmu", "subrunNmu"]) document.getElementById(id).style.whiteSpace = source ? "pre-line" : "";
+        document.getElementById("runNmu").textContent = source ? integralsText(runNorm) :
+          formatWithError(runNorm.nmu, runNorm.nmu_error, 4);
+        document.getElementById("runNmuSub").textContent = source ? integralsSub :
+          (runNorm.nmu_lines_used ?? 0) + " line(s) used" + (runNorm.normalization_valid ? "" : " — not valid");
+        document.getElementById("subrunNmu").textContent = source ? integralsText(subrunNorm) :
+          formatWithError(subrunNorm.nmu, subrunNorm.nmu_error, 4);
+        document.getElementById("subrunNmuSub").textContent = source ? integralsSub :
+          (subrunNorm.nmu_lines_used ?? 0) + " line(s) used" + (subrunNorm.normalization_valid ? "" : " — not valid");
+
+        renderNormStatus("runNormStatus", "Run normalisation", runNorm, normalization);
+        renderNormStatus("subrunNormStatus", "Latest subrun normalisation", subrunNorm, normalization);
+
+        const countsOf = s => Array.isArray(s.histogram) ? s.histogram.reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+        const chi2 = s => " Fit χ²/ndf " + formatNumber(s.chi2_ndf, 2) +
+                          (s.background_fit?.model === "none" ? " (line windows only; no global background)."
+                           : " (background " + formatNumber(s.background_fit?.chi2_ndf, 2) + ").");
+        document.getElementById("runSpectrumInfo").textContent =
+          "Cumulative from start of run; " + formatNumber(countsOf(spectrum.run), 0) + " histogram counts." +
+          chi2(spectrum.run);
+        document.getElementById("subrunSpectrumInfo").textContent =
+          "Subrun " + snapshot.subrun + " only; " + formatNumber(countsOf(spectrum.subrun), 0) +
+          " histogram counts." + chi2(spectrum.subrun);
+
+        updateCalibrationAndFactors(snapshot);
+        updateSpectrumChart(runSpectrumChart, spectrum.run);
+        updateSpectrumChart(subrunSpectrumChart, spectrum.subrun);
+        renderLineTable("runLineTable", runNorm);
+        renderLineTable("subrunLineTable", subrunNorm);
+        updateLineSelectors(snapshot);
+        updatePeakCharts();
+        updateHistory(snapshot);
+      }
+
+      // Fill the peak selectors with the snapshot's lines; keep the selection while
+      // the line set is unchanged (it changes only when the producer's mode changes).
+      function updateLineSelectors(snapshot) {
+        const lines = stmLineSet(snapshot).lines;
+        const signature = lines.map(l => l.energy).join(",");
+        for (const id of ["runPeakSelect", "subrunPeakSelect"]) {
+          const select = document.getElementById(id);
+          if (select.dataset.lines === signature) continue;
+          select.innerHTML = "";
+          for (const line of lines) {
+            const option = document.createElement("option");
+            option.value = String(line.energy);
+            option.textContent = line.label + (line.contributes ? "" : " (check)");
+            select.appendChild(option);
+          }
+          select.dataset.lines = signature;
+        }
+      }
+
+      function updatePeakCharts() {
+        if (!latestSnapshot) return;
+        const spectrum = latestSnapshot.spectrum || {};
+        const normalization = latestSnapshot.normalization || {};
+        updatePeakChart(runPeakChart, "runPeakInfo", spectrum.run, normalization.run,
+                        Number(document.getElementById("runPeakSelect").value));
+        updatePeakChart(subrunPeakChart, "subrunPeakInfo", spectrum.subrun, normalization.subrun,
+                        Number(document.getElementById("subrunPeakSelect").value));
+      }
+
+      function updateSnapshotInfo(extra) {
+        const el = document.getElementById("snapshotInfo");
+        if (!latestSnapshot) {
+          el.textContent = extra || "Waiting for completed subrun...";
+          return;
+        }
+        const ts = Number(latestSnapshot.timestamp);
+        const written = Number.isFinite(ts) ? new Date(ts * 1000) : null;
+        const ageMin = written ? (Date.now() - written.getTime()) / 60000 : null;
+        el.textContent =
+          "Last completed snapshot: run " + latestSnapshot.run + ", subrun " + latestSnapshot.subrun +
+          (written ? ", written " + written.toLocaleString() + " (" + formatNumber(ageMin, 1) + " min ago)" : "") +
+          ". Checked " + new Date().toLocaleTimeString() + "." + (extra ? " " + extra : "");
+      }
+
+      // ===== Polling ========================================================
+      // Banner/alarms come from the main DQM JSON. It is independent of the
+      // normalization snapshot, so a failure here must not block this page.
+      async function updateBannerFromDQM() {
+        try {
+          const data = await fetchSTM();
+          if (data && typeof data === "object" && typeof updateBanner === "function") updateBanner(data);
+        } catch (err) {
+          console.warn("STMNorm: main DQM JSON unavailable:", err);
+        }
+      }
+
+      async function updateNormalization() {
+        const update = await fetchNormalizationSnapshot(lastSnapshotKey, DETECTOR);
+        if (!update) return;  // no new completed subrun
+        latestSnapshot = update.snapshot;
+        lastSnapshotKey = update.key;  // set only after a successful fetch, so failures are retried
+        lastSnapshotFetchedAt = Date.now();
+        renderSnapshot(update.snapshot);
+      }
+
+      async function updateAll() {
+        if (polling) return;  // never let slow requests pile up
+        polling = true;
+        try {
+          await updateBannerFromDQM();
+          try {
+            await updateNormalization();
+            updateSnapshotInfo();
+          } catch (err) {
+            console.error("STMNorm update failed:", err);
+            updateSnapshotInfo("Normalization update failed: " + (err.message || err));
+          }
+        } finally {
+          polling = false;
+        }
+      }
+
+      function bindSpectrumAxisToggles() {
+        for (const prefix of ["run", "subrun"]) {
+          document.getElementById(prefix + "LogY").addEventListener("change", event => {
+            const chart = prefix === "run" ? runSpectrumChart : subrunSpectrumChart;
+            chart.options.scales.y.type = event.target.checked ? "logarithmic" : "linear";
+            chart.update("none");
+          });
+        }
+      }
+
+      function setDetectorLabels() {
+        const labr = DETECTOR === "labr";
+        document.getElementById("sidebarTitle").textContent = labr ? "LaBr DQM" : "HPGe DQM";
+        document.getElementById("switchDetector").setAttribute("href", labr ? "../STMHPGE.html" : "../STMLABR.html");
+        document.getElementById("switchDetectorText").textContent = labr ? "Switch to HPGe" : "Switch to LaBr";
+      }
+
+      window.addEventListener("load", () => {
+        setDetectorLabels();
+        if (window.lucide?.createIcons) lucide.createIcons();
+        buildCharts();
+        bindSpectrumAxisToggles();
+        document.getElementById("runPeakSelect").addEventListener("change", updatePeakCharts);
+        document.getElementById("subrunPeakSelect").addEventListener("change", updatePeakCharts);
+        updateAll();
+        setInterval(updateAll, POLL_MS);
+      });
+    </script>
+
+  </body>
+</html>
