@@ -6,5 +6,12 @@ cet_build_plugin(STMDQMJsonProducer art::module
   artdaq-core-mu2e::Data
 )
 
+cet_build_plugin(STMSpectrumProducer art::module
+  REG_SOURCE
+    STMSpectrumProducer_module.cc
+  LIBRARIES REG
+  artdaq-core-mu2e::Data
+)
+
 install_headers()
 install_source()
