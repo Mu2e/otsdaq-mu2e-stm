@@ -206,33 +206,29 @@ class STMTCPReceiver : public artdaq::CommandableFragmentGenerator
 			return false;
 		}
 
-		if(hdr_words[anchor_start] != event_anchor_word_ ||
-		   hdr_words[anchor_end] != event_anchor_word_)
+		if(hdr_words[stm::RawHeader::ANCHOR_START] != event_anchor_word_ ||
+		   hdr_words[stm::RawHeader::ANCHOR_END] != event_anchor_word_)
 		{
 			TLOG(TLVL_ERROR) << "[STM_BR][PARSER] Anchor mismatch: start=0x" << std::hex
-			                 << hdr_words[anchor_start] << " end=0x"
-			                 << hdr_words[anchor_end] << " expected=0x"
+			                 << hdr_words[stm::RawHeader::ANCHOR_START] << " end=0x"
+			                 << hdr_words[stm::RawHeader::ANCHOR_END] << " expected=0x"
 			                 << event_anchor_word_;
 			return false;
 		}
 
 		// ------------------------------------------------
-		// Decode prescale flags
+		// Decode prescale flags and header lengths
 		// ------------------------------------------------
 
-		uint16_t ps = hdr_words[PRESCALE];
+		auto hdr_s = reinterpret_cast<int16_t const*>(hdr_words);
 
-		bool raw_prescaled = (ps >> 15) & 0x1;
-		bool zs_prescaled  = (ps >> 7) & 0x1;
+		bool raw_prescaled = stm::RawHeader::rawPrescaled(hdr_s);
+		bool zs_prescaled  = stm::RawHeader::zsPrescaled(hdr_s);
 
-		// ------------------------------------------------
-		// Read header lengths
-		// ------------------------------------------------
-
-		uint16_t raw_len = hdr_words[RAW_LEN];
-		uint16_t zs_regs = hdr_words[ZS_REGIONS];
-		uint16_t zs_len  = hdr_words[ZS_LEN] + zs_regs * 2;
-		uint16_t ph_num  = hdr_words[PH_NUM];
+		uint16_t raw_len = stm::RawHeader::rawLength(hdr_s);
+		uint16_t zs_regs = stm::RawHeader::zsRegions(hdr_s);
+		uint16_t zs_len  = stm::RawHeader::zsLength(hdr_s) + zs_regs * 2;
+		uint16_t ph_num  = stm::RawHeader::phCount(hdr_s);
 		uint16_t ph_len  = ph_num * 2;
 
 		// ------------------------------------------------
@@ -291,9 +287,10 @@ class STMTCPReceiver : public artdaq::CommandableFragmentGenerator
 			                                ? evt.event_rb_head_bytes - offset_bytes
 			                                : 0;
 
-			    if(size_bytes <= head_available)
+			    if(size_bytes <= head_available || head_available == 0)
 			    {
 				    // Dataset fully in head region
+				    // or fully in the wrap region (starts at/after the wrap point)
 				    ds.ptr        = reinterpret_cast<const int16_t*>(start_ptr);
 				    ds.size       = size_words;
 				    ds.wrap_ptr   = nullptr;
