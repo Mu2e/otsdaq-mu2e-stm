@@ -139,7 +139,7 @@ bool mu2e::STMUDPReceiver::getNext_(artdaq::FragmentPtrs& frags)  //getNext_pack
 				//return true;
 			}
 		}  // End if not timed-out
-	}      // End infinite loop
+	}
 
 	if(recvCount > 0)
 	{
