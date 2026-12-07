@@ -4,7 +4,7 @@ import plotly.graph_objs as go
 from worker_manager import manager
 
 # Register this script as a Dash page 
-dash.register_page(__name__, path="/peak-data", name="Peak Data", layout=lambda: layout())
+dash.register_page(__name__, path="/peak-data", name="Pulse Data", layout=lambda: layout())
 
 # Lazy-loaded layout function to reduce startup cost
 def layout():
@@ -109,6 +109,6 @@ def update_peak_status(status):
     if status == "waiting for shared memory":
         return "No shared memory connection...", {"color": "red", "fontWeight": "bold"}
     elif status == "waiting for new data":
-        return "Waiting for peak data...", {"color": "red", "fontWeight": "bold"}
+        return "Waiting for pulse data...", {"color": "red", "fontWeight": "bold"}
     else:
-        return "Receiving peak data...", {"color": "green", "fontWeight": "bold"}
+        return "Receiving pulse data...", {"color": "green", "fontWeight": "bold"}

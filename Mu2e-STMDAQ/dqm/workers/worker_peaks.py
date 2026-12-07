@@ -56,7 +56,7 @@ def initialise_plot():
 
     empty_peak = go.Figure(layout=dict(
                 title=dict(
-                    text=f"Histogram of peak heights",
+                    text=f"Histogram of pulse heights",
                     font=dict(size=20, family="Arial", color="black"),
                     x=0.5,  # Center title (optional)
                     xanchor="center",
@@ -89,10 +89,10 @@ def draw_peaks():
     
     empty_all = initialise_plot()
     empty_all.update_layout(
-            title=f"Histogram of peaks since start of run")
+            title=f"Histogram of pulses since start of run")
     empty_window = initialise_plot()
     empty_window.update_layout(
-            title=f"Histogram of {window_s} s of peaks")
+            title=f"Histogram of {window_s} s of pulses")
 
     # Read the memory block and extract data
     data, status = reader.read_updated()
@@ -116,7 +116,7 @@ def draw_peaks():
         x=bin_centres,
     ))
     peak_all.update_layout(
-            title=f"Histogram of peaks since start of run",
+            title=f"Histogram of pulses since start of run",
             yaxis=dict(
                 autorange = "max"
     ))
@@ -127,7 +127,7 @@ def draw_peaks():
         x=bin_centres
     ))
     peak_window.update_layout(
-            title=f"Histogram of {window_s} s of peaks",
+            title=f"Histogram of {window_s} s of pulses",
             yaxis=dict(
                 autorange= "max"
     ))
