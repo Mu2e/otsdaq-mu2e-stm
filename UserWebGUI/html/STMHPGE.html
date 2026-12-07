@@ -137,7 +137,7 @@
                   statusBox.classList.add("bad");
 
                   statusBox.innerHTML = `
-                      <span>Run ${run}.${subrun} | ${badKeys.join(", ")}</span>
+                      <span>Run ${run}.${subrun} | ${badKeys.map(formatAlarm).join(", ")}</span>
                       <span class="time">(${spill} | ${time})</span>
                   `;
 

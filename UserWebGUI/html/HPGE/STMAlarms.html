@@ -60,6 +60,9 @@
         <a href="STMSpectra.html">
           <i data-lucide="activity"></i> Spectrum
         </a>
+        <a href="STMNorm.html">
+          <i data-lucide="scale"></i> Normalization
+        </a>
       </div>
     </div>
 
@@ -101,6 +104,7 @@
               <th>EWT</th>
               <th>Spill</th>
               <th>Alarm</th>
+              <th>Details (interval that raised it)</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -200,6 +204,26 @@
               .map(([k]) => k);
       }
 
+      // The numbers behind an alarm, from the "window" object of the log entry.
+      function formatAlarmDetails(alarm, w) {
+          if (!w) return "";
+          const n = k => Number(w[k]) || 0;
+          const pct = k => (100 * n(k)).toFixed(3) + " %";
+          switch (alarm) {
+              case "header_error":      return `${n("header_errors")} corrupt header(s) in ${n("events")} events`;
+              case "ewt_order_error":   return `${n("ewt_duplicates")} repeated, ${n("ewt_backwards")} backwards`;
+              case "ewt_gap_error":     return `${n("ewt_missing")} missing windows (${pct("lost_fraction")})`;
+              case "dtc_clock_error":   return `${n("dtc_mismatches")} DTC step mismatch(es)`;
+              case "adc_clock_error":   return `${n("adc_mismatches")} ADC step mismatch(es)`;
+              case "clock_drift_error": return `drift ${n("clock_drift_ppm").toFixed(1)} ppm`;
+              case "data_flag_error":   return `${n("data_flags")} header(s) flagged badData / missing`;
+              case "raw_length_error":  return `${n("raw_length_errors")} header(s) with bad raw length`;
+              case "pulse_rate_error":  return `pulse rate ${n("pulse_rate_hz").toFixed(0)} Hz`;
+              case "cleared":           return `${n("events")} events, no alarm`;
+              default:                  return "";
+          }
+      }
+
       function populateAlarmTypes() {
           const set = new Set();
 
@@ -256,7 +280,8 @@
                           count: 0,
                           lastTime: ts,
                           lastEWT: ewt,
-                          lastSpill: spill
+                          lastSpill: spill,
+                          lastWindow: entry.window || null
                       };
                   }
 
@@ -267,6 +292,7 @@
                       g.lastTime = ts;
                       g.lastEWT = ewt;
                       g.lastSpill = spill;
+                      g.lastWindow = entry.window || null;
                   }
               });
           });
@@ -294,6 +320,7 @@
                     ${formatAlarm(g.alarm)}
                     ${g.count > 1 ? `<span style="opacity:0.7;"> (x${g.count})</span>` : ""}
                 </td>
+                <td style="font-size:12px;">${formatAlarmDetails(g.alarm, g.lastWindow)}</td>
             `;
 
               table.appendChild(row);

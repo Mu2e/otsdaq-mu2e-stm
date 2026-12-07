@@ -65,6 +65,9 @@
     <a href="STMSpectra.html">
       <i data-lucide="activity"></i> Spectrum
     </a>
+    <a href="STMNorm.html">
+      <i data-lucide="scale"></i> Normalization
+    </a>
 
   </div>
 </div>
@@ -77,35 +80,44 @@
     Updating...
   </div>
 
+  <div style="opacity:0.6; font-size:12px; margin-bottom:10px;">
+    One point per status interval written by the producer.
+  </div>
+
   <div class="grid">
 
     <div class="card">
-      <h3 id="eventTitle">Event Rate</h3>
+      <h3 id="eventTitle">Event Rate (Hz)</h3>
       <canvas id="eventChart"></canvas>
     </div>
 
     <div class="card">
-      <h3 id="ewtTitle">EWT Small Jumps</h3>
-      <canvas id="ewtChart"></canvas>
+      <h3 id="lostTitle">Missing Event Windows</h3>
+      <canvas id="lostChart"></canvas>
     </div>
 
     <div class="card">
-      <h3 id="dtcTitle">DTC Jumps</h3>
-      <canvas id="dtcChart"></canvas>
+      <h3 id="clockTitle">Clock Mismatches: DTC / ADC</h3>
+      <canvas id="clockChart"></canvas>
     </div>
 
     <div class="card">
-      <h3 id="adcTitle">ADC Jumps</h3>
-      <canvas id="adcChart"></canvas>
+      <h3 id="driftTitle">ADC/DTC Clock Drift (ppm)</h3>
+      <canvas id="driftChart"></canvas>
     </div>
 
     <div class="card">
-      <h3>Calibration (a)</h3>
+      <h3 id="pulseTitle">Pulse Rate (Hz)</h3>
+      <canvas id="pulseChart"></canvas>
+    </div>
+
+    <div class="card">
+      <h3 id="calTitle">Line Centroid Shift (keV): 347 / 1809</h3>
       <canvas id="calChart"></canvas>
     </div>
 
     <div class="card">
-      <h3>Cs137 Peak Position</h3>
+      <h3>Run <span class="stm-nsym">N<sub>μ</sub></span> (cumulative)</h3>
       <canvas id="peakChart"></canvas>
     </div>
 
@@ -118,39 +130,26 @@
 localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
 //  Config
-const MAX_POINTS = 100;
+const MAX_POINTS = 120;
 const UPDATE_INTERVAL_MS = 1000;
 
-//  Buffers
+//  Buffers: one entry per new status timestamp
+const SERIES = ["event", "lost", "dtc", "adc", "drift", "pulse", "calNorm1", "calNorm2", "nmu", "int1", "int2"];
 let labels = [];
-let eventData = [];
-let ewtData = [];
-let dtcData = [];
-let adcData = [];
-let calData = [];
-let peakData = [];
+let buf = Object.fromEntries(SERIES.map(k => [k, []]));
+let lastTimestamp = null;
 
-//  Reset on run change
 function handleRunReset(run) {
     if (checkRunChange(run)) {
         labels = [];
-        eventData = [];
-        ewtData = [];
-        dtcData = [];
-        adcData = [];
-        calData = [];
-        peakData = [];
+        buf = Object.fromEntries(SERIES.map(k => [k, []]));
+        lastTimestamp = null;
     }
 }
 
 //  Theme
-function isLightMode() {
-    return document.documentElement.classList.contains("light");
-}
-
 function getThemeColors() {
-    const isLight = isLightMode();
-
+    const isLight = document.documentElement.classList.contains("light");
     return {
         grid: isLight ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.25)",
         text: isLight ? "#222" : "#ddd",
@@ -160,134 +159,137 @@ function getThemeColors() {
     };
 }
 
-//  State to Color
 function stateToColor(state, theme) {
     if (state === "bad") return theme.bad;
     if (state === "warn") return theme.warn;
     return theme.ok;
 }
 
-//  Titles
-function updatePlotTitles() {
-    const seconds = Math.round((MAX_POINTS * UPDATE_INTERVAL_MS) / 1000);
-    const label = seconds >= 60
-        ? `(last ${(seconds / 60).toFixed(1)} min)`
-        : `(last ${seconds}s)`;
-
-    document.getElementById("eventTitle").textContent = `Event Rate ${label}`;
-    document.getElementById("ewtTitle").textContent   = `EWT Small Jumps ${label}`;
-    document.getElementById("dtcTitle").textContent   = `DTC Jumps ${label}`;
-    document.getElementById("adcTitle").textContent   = `ADC Jumps ${label}`;
-}
-
 //  Chart builder
-function makeChart(ctx) {
+function makeChart(ctx, names = [null]) {
     const theme = getThemeColors();
-
     return new Chart(ctx, {
         type: 'line',
         data: {
             labels: [],
-            datasets: [{
-                data: [],
-                borderWidth: 2.5,
-                tension: 0.2,
-                pointRadius: 0
-            }]
+            datasets: names.map((name, k) => ({
+                label: name ?? "", data: [], borderWidth: 2.5, tension: 0.2, pointRadius: 0,
+                borderDash: k ? [6, 3] : []
+            }))
         },
         options: {
             responsive: true,
             animation: false,
             scales: {
                 x: { display: false, grid: { color: theme.grid } },
-                y: {
-                    beginAtZero: false,
-                    grid: { color: theme.grid },
-                    ticks: { color: theme.text }
-                }
+                y: { beginAtZero: false, grid: { color: theme.grid }, ticks: { color: theme.text } }
             },
-            plugins: { legend: { display: false } }
+            plugins: { legend: { display: names.length > 1, labels: { color: theme.text } } }
         }
     });
 }
 
-//  Charts
 const eventChart = makeChart(document.getElementById('eventChart'));
-const ewtChart   = makeChart(document.getElementById('ewtChart'));
-const dtcChart   = makeChart(document.getElementById('dtcChart'));
-const adcChart   = makeChart(document.getElementById('adcChart'));
-const calChart   = makeChart(document.getElementById('calChart'));
-const peakChart  = makeChart(document.getElementById('peakChart'));
+const lostChart  = makeChart(document.getElementById('lostChart'));
+const clockChart = makeChart(document.getElementById('clockChart'), ["DTC", "ADC"]);
+const driftChart = makeChart(document.getElementById('driftChart'));
+const pulseChart = makeChart(document.getElementById('pulseChart'));
+const calChart   = makeChart(document.getElementById('calChart'), ["347 keV", "1809 keV"]);
+// Two series: BEAM uses the first (N_mu); SOURCE plots the integral counts of both lines.
+const peakChart  = makeChart(document.getElementById('peakChart'), ["", ""]);
+peakChart.options.scales.y.ticks.callback = v => Number(v).toExponential(2);
+lostChart.options.scales.y.beginAtZero = true;
+clockChart.options.scales.y.beginAtZero = true;
 
-window.charts = [eventChart, ewtChart, dtcChart, adcChart, calChart, peakChart];
+window.charts = [eventChart, lostChart, clockChart, driftChart, pulseChart, calChart, peakChart];
 
-function updateChart(chart, values, color) {
+function updateChart(chart, series, color) {
     chart.data.labels = labels;
-    chart.data.datasets[0].data = values;
-    chart.data.datasets[0].borderColor = color;
+    series.forEach((values, k) => {
+        chart.data.datasets[k].data = values;
+        chart.data.datasets[k].borderColor = color;
+    });
     chart.update();
+}
+
+//  Titles: span covered by the buffer
+function updatePlotTitles(interval) {
+    const seconds = Math.round(MAX_POINTS * interval);
+    const label = seconds >= 60 ? `(last ${(seconds / 60).toFixed(1)} min)` : `(last ${seconds}s)`;
+    document.getElementById("eventTitle").textContent = `Event Rate (Hz) ${label}`;
+    document.getElementById("lostTitle").textContent  = `Missing Event Windows ${label}`;
+    document.getElementById("clockTitle").textContent = `Clock Mismatches: DTC / ADC ${label}`;
+    document.getElementById("driftTitle").textContent = `ADC/DTC Clock Drift (ppm) ${label}`;
+    document.getElementById("pulseTitle").textContent = `Pulse Rate (Hz) ${label}`;
 }
 
 //  Update
 async function update() {
     try {
         const data = await fetchSTM();
-
         handleRunReset(data.run);
 
-        const T = DQM_THRESHOLDS.timing;
-        const R = DQM_THRESHOLDS.rate;
+        const st = dqmStates(data);
+        const cfg = dqmConfig(data);
+        updatePlotTitles(cfg.statusInterval);
 
-        const t = new Date().toLocaleTimeString();
+        // Beam health from the latest completed-subrun snapshot; a missing
+        // snapshot must not stop the timing plots.
+        let beam = null;
+        try {
+            beam = getBeamHealth(await getLatestNormalizationSnapshot());
+        } catch (err) {
+            console.warn("Trends: normalization snapshot unavailable:", err);
+        }
 
-        const events = data.window?.events ?? 0;
-        const rate = events / 0.5;
+        // Append only when the producer wrote a new interval
+        if (data.timestamp !== lastTimestamp) {
+            lastTimestamp = data.timestamp;
+            const t = data.timing || {};
+            labels.push(new Date(data.timestamp * 1000).toLocaleTimeString());
+            buf.event.push(Number(data.window?.event_rate_hz) || 0);
+            buf.lost.push(t.ewt_missing ?? 0);
+            buf.dtc.push(t.dtc_mismatches ?? 0);
+            buf.adc.push(t.adc_mismatches ?? 0);
+            buf.drift.push((t.clean_steps ?? 0) > 0 ? Number(t.clock_drift_ppm) || 0 : null);
+            buf.pulse.push(Number(data.detector?.pulse_rate_hz) || 0);
+            buf.calNorm1.push(beam?.shiftNorm1.value ?? null);
+            buf.calNorm2.push(beam?.shiftNorm2.value ?? null);
+            buf.nmu.push(beam?.nmu ?? null);
+            buf.int1.push(beam?.integrals?.[0]?.net ?? null);
+            buf.int2.push(beam?.integrals?.[1]?.net ?? null);
 
-        const ewt = data.timing?.ewt_small_jumps ?? 0;
-        const dtc = data.timing?.dtc_jumps ?? 0;
-        const adc = data.timing?.adc_jumps ?? 0;
-
-        const cal = data.spectrum?.calibration?.a ?? null;
-        const cs = data.spectrum?.peaks?.find(p => p.name === "Cs137");
-
-        labels.push(t);
-        eventData.push(rate);
-        ewtData.push(ewt);
-        dtcData.push(dtc);
-        adcData.push(adc);
-        calData.push(cal);
-        peakData.push(cs ? cs.mean : null);
-
-        if (labels.length > MAX_POINTS) {
-            labels.shift();
-            eventData.shift();
-            ewtData.shift();
-            dtcData.shift();
-            adcData.shift();
-            calData.shift();
-            peakData.shift();
+            if (labels.length > MAX_POINTS) {
+                labels.shift();
+                for (const k of SERIES) buf[k].shift();
+            }
         }
 
         const theme = getThemeColors();
+        updateChart(eventChart, [buf.event], stateToColor(worstState(st.flow, st.stale), theme));
+        updateChart(lostChart, [buf.lost], stateToColor(st.lost, theme));
+        updateChart(clockChart, [buf.dtc, buf.adc], stateToColor(worstState(st.dtc, st.adc), theme));
+        updateChart(driftChart, [buf.drift], stateToColor(st.drift, theme));
+        updateChart(pulseChart, [buf.pulse], stateToColor(st.pulse, theme));
 
-        //  Unified states
-        let rateState = "ok";
-        if (rate === 0) rateState = "bad";
-        else if (rate < R.min) rateState = "warn";
-
-        const ewtState = getState(ewt, T.ewt_small_warn, T.ewt_small_bad);
-        const dtcState = getState(dtc, T.dtc_warn, T.dtc_bad);
-        const adcState = getState(adc, T.adc_warn, T.adc_bad);
-
-        //  Charts
-        updateChart(eventChart, eventData, stateToColor(rateState, theme));
-        updateChart(ewtChart, ewtData, stateToColor(ewtState, theme));
-        updateChart(dtcChart, dtcData, stateToColor(dtcState, theme));
-        updateChart(adcChart, adcData, stateToColor(adcState, theme));
-
-        //  Detector stability
-        updateChart(calChart, calData, theme.ok);
-        updateChart(peakChart, peakData, theme.ok);
+        //  Line stability: shift colour = worse of the two normalization lines (347/1809 keV
+        //  in BEAM, 662/344 keV in SOURCE); N_mu colour from run status
+        const shiftState = beam ? worstState(beam.shiftNorm1.state, beam.shiftNorm2.state) : "warn";
+        if (beam) {
+            stmApplyModeLabels(beam.mode);
+            const [l1, l2] = beam.normLabels;
+            document.getElementById("calTitle").textContent =
+                `Line Centroid Shift (keV): ${l1 ?? "--"} / ${l2 ?? "--"}`;
+            calChart.data.datasets[0].label = l1 ?? "";
+            calChart.data.datasets[1].label = l2 ?? "";
+        }
+        updateChart(calChart, [buf.calNorm1, buf.calNorm2], stateToColor(shiftState, theme));
+        const source = beam?.mode === "SOURCE";
+        peakChart.options.plugins.legend.display = source;
+        peakChart.data.datasets[0].label = source ? (beam.integrals[0]?.label ?? "") : "";
+        peakChart.data.datasets[1].label = source ? (beam.integrals[1]?.label ?? "") : "";
+        updateChart(peakChart, source ? [buf.int1, buf.int2] : [buf.nmu, []],
+                    stateToColor(beam?.nmuState ?? "warn", theme));
 
         updateBanner(data);
 
@@ -307,7 +309,6 @@ async function update() {
 
 window.addEventListener("load", () => {
     lucide.createIcons();
-    updatePlotTitles();
     updateThemeUI();
 });
 

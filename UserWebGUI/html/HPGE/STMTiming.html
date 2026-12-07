@@ -64,6 +64,9 @@
     <a href="STMSpectra.html">
       <i data-lucide="activity"></i> Spectrum
     </a>
+    <a href="STMNorm.html">
+      <i data-lucide="scale"></i> Normalization
+    </a>
 
   </div>
 
@@ -78,41 +81,21 @@
   </div>
 
   <div style="opacity:0.6; font-size:12px; margin-bottom:10px;">
-    Accumulated since run start
+    Event-window (EWT) continuity, totals since run start (from the producer). Each RAW header is
+    compared with the previous one: the EWT must advance by exactly 1.
   </div>
   <div style="margin-bottom:15px;">
-  <button onclick="clearTiming()" class="clear-btn">
-    Clear Counters
-  </button>
-</div>
+    <button onclick="clearTiming()" class="clear-btn">Clear Counters</button>
+    <span id="clearedNote" style="opacity:0.6; font-size:12px; margin-left:10px;"></span>
+  </div>
 
   <div class="grid">
-
-    <div class="card">
-      <h3>EWT Small Jumps</h3>
-      <div class="value" id="ewtSmall">--</div>
-    </div>
-
-    <div class="card">
-      <h3>Transition Issues</h3>
-      <div class="value" id="ewtTrans">--</div>
-    </div>
-
-    <div class="card">
-      <h3>Spill Transitions</h3>
-      <div class="value" id="spillTrans">--</div>
-    </div>
-
-    <div class="card">
-      <h3>DTC Jumps</h3>
-      <div class="value" id="dtcJumps">--</div>
-    </div>
-
-    <div class="card">
-      <h3>ADC Jumps</h3>
-      <div class="value" id="adcJumps">--</div>
-    </div>
-
+    <div class="card"><h3>Missing Event Windows</h3><div class="value" id="ewtMissing">--</div><div class="sub" id="ewtMissingSub"></div></div>
+    <div class="card"><h3>EWT Gaps</h3><div class="value" id="ewtGaps">--</div><div class="sub">steps with ΔEWT &gt; 1</div></div>
+    <div class="card"><h3>EWT Repeated</h3><div class="value" id="ewtDup">--</div><div class="sub">ΔEWT = 0 (stalled readout)</div></div>
+    <div class="card"><h3>EWT Backwards</h3><div class="value" id="ewtBack">--</div><div class="sub">ΔEWT &lt; 0</div></div>
+    <div class="card"><h3>Spill Transitions</h3><div class="value" id="spillTrans">--</div></div>
+    <div class="card"><h3>Transitions with EWT Gap</h3><div class="value" id="ewtTrans">--</div><div class="sub">alarm disabled until the spill flag is in the data</div></div>
   </div>
 
   <div class="alarm-box">
@@ -124,35 +107,25 @@
 
 <script>
 
+// "Clear Counters" stores the producer's run totals as a baseline (per run and
+// detector); the cards show the totals minus the baseline.
+const TIMING_KEYS = ["ewt_missing", "ewt_gaps", "ewt_duplicates", "ewt_backwards",
+                     "spill_transitions", "ewt_transition_issues", "events"];
+let lastData = null;
+
+function baselineKey() { return "timingBaseline_" + getDetector(); }
+
+function getBaseline(run) {
+    const b = JSON.parse(localStorage.getItem(baselineKey()) || "null");
+    return b && String(b.run) === String(run) ? b : null;
+}
+
 function clearTiming() {
-    resetTimingState();
-
-    // Reset display
-    setCard("ewtSmall", 0, "ok");
-    setCard("ewtTrans", 0, "ok");
-    setCard("spillTrans", 0, "ok");
-    setCard("dtcJumps", 0, "ok");
-    setCard("adcJumps", 0, "ok");
-
-    console.log("Timing counters cleared");
-}
-
-//  Persistent accumulation
-function getTimingState() {
-    return JSON.parse(localStorage.getItem("timingState") || "{}");
-}
-
-function setTimingState(state) {
-    localStorage.setItem("timingState", JSON.stringify(state));
-}
-
-function resetTimingState() {
-    localStorage.removeItem("timingState");
-}
-
-function handleRunForTiming(run) {
-    const changed = checkRunChange(run);
-    if (changed) resetTimingState();
+    if (!lastData) return;
+    const b = { run: lastData.run, time: Date.now() };
+    for (const k of TIMING_KEYS) b[k] = Number(lastData.run_totals?.[k]) || 0;
+    localStorage.setItem(baselineKey(), JSON.stringify(b));
+    update();
 }
 
 localStorage.setItem("lastPage", window.location.pathname + window.location.search);
@@ -160,70 +133,27 @@ localStorage.setItem("lastPage", window.location.pathname + window.location.sear
 async function update() {
     try {
         const data = await fetchSTM();
+        lastData = data;
+        const st = dqmStates(data);
+        const cfg = dqmConfig(data);
+        const totals = data.run_totals || {};
+        const base = getBaseline(data.run);
+        const v = k => (Number(totals[k]) || 0) - (base ? base[k] || 0 : 0);
 
-        handleRunForTiming(data.run);
+        document.getElementById("clearedNote").textContent = base
+            ? "since " + new Date(base.time).toLocaleTimeString() : "since run start";
 
-        let state = getTimingState();
+        const missing = v("ewt_missing"), events = v("events");
+        const lost = missing + events > 0 ? missing / (missing + events) : 0;
+        setCard("ewtMissing", missing.toLocaleString(), lost > cfg.maxLostFraction ? "warn" : st.lost);
+        setCardSub("ewtMissingSub", (100 * lost).toFixed(4) + " % of event windows");
+        setCard("ewtGaps", v("ewt_gaps").toLocaleString(), v("ewt_gaps") > 0 ? "warn" : "ok");
+        setCard("ewtDup", v("ewt_duplicates").toLocaleString(), v("ewt_duplicates") > 0 ? "bad" : "ok");
+        setCard("ewtBack", v("ewt_backwards").toLocaleString(), v("ewt_backwards") > 0 ? "bad" : "ok");
+        setCard("spillTrans", v("spill_transitions").toLocaleString(), "ok");
+        setCard("ewtTrans", v("ewt_transition_issues").toLocaleString(), v("ewt_transition_issues") > 0 ? "warn" : "ok");
 
-        if (!state.initialized) {
-            state = {
-                initialized: true,
-                ewtSmall: 0,
-                ewtTrans: 0,
-                spillTrans: 0,
-                dtcJumps: 0,
-                adcJumps: 0,
-                lastTimestamp: null
-            };
-        }
-
-        const T = DQM_THRESHOLDS.timing;
-
-        const cur = {
-            ewtSmall:  data.timing?.ewt_small_jumps ?? 0,
-            ewtTrans:  data.timing?.ewt_transition_issues ?? 0,
-            dtc:       data.timing?.dtc_jumps ?? 0,
-            adc:       data.timing?.adc_jumps ?? 0
-        };
-
-        //  only accumulate on new data
-        if (state.lastTimestamp !== data.timestamp) {
-
-            state.ewtSmall  += cur.ewtSmall;
-            state.ewtTrans  += cur.ewtTrans;
-            state.spillTrans += data.timing?.spill_transitions ?? 0;
-            state.dtcJumps  += cur.dtc;
-            state.adcJumps  += cur.adc;
-
-            state.lastTimestamp = data.timestamp;
-        }
-
-        setTimingState(state);
-
-        //  Display
-        setCard("ewtSmall", state.ewtSmall,
-            getState(cur.ewtSmall, T.ewt_small_warn, T.ewt_small_bad)
-        );
-
-        setCard("ewtTrans", state.ewtTrans,
-            getState(cur.ewtTrans, T.ewt_trans_warn, T.ewt_trans_bad)
-        );
-
-        setCard("spillTrans", state.spillTrans, "ok");
-
-        setCard("dtcJumps", state.dtcJumps,
-            getState(cur.dtc, T.dtc_warn, T.dtc_bad)
-        );
-
-        setCard("adcJumps", state.adcJumps,
-            getState(cur.adc, T.adc_warn, T.adc_bad)
-        );
-
-        renderAlarms("alarms", data.alarms, [
-            "ewt_error",
-            "transition_error",
-            "clock_error"
-        ]);
+        renderAlarms("alarms", data.alarms || {}, DQM_ALARMS.timing);
 
         updateBanner(data);
 
