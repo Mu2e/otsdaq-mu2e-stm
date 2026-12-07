@@ -98,7 +98,7 @@ void ROCStoppingTargetMonitorInterface::resume(void)
 }
 
 //==============================================================================
-void ROCStoppingTargetMonitorInterface::start(std::string runNumber) { 
+void ROCStoppingTargetMonitorInterface::start(std::string runNumber) {
 	__FE_COUT_INFO__ << "Enabling DTC link " << linkID_ << " for STM ROC" << __E__;
         getDTC()->EnableLink(linkID_);
 	return;
