@@ -92,12 +92,15 @@ bool mu2e::STMUDPReceiver::getNext_(artdaq::FragmentPtrs& frags)  //getNext_pack
 				TLOG(TLVL_DEBUG + 1)
 				    << std::hex << "003: EWT0: " << rcv_buffer[stm::RawHeader::EWT_0]
 				    << " EWT1: " << rcv_buffer[stm::RawHeader::EWT_1]
-				    << " EWT2: " << rcv_buffer[stm::RawHeader::EWT_2] << "  | EWT= " << EWT;
+				    << " EWT2: " << rcv_buffer[stm::RawHeader::EWT_2]
+				    << "  | EWT= " << EWT;
 
 				// Get event mode
-				int16_t EM2   = rcv_buffer[stm::RawHeader::EM_2_DRTDC] & 0xFF;
-				int16_t em[4] = {
-				    rcv_buffer[stm::RawHeader::EM_0], rcv_buffer[stm::RawHeader::EM_1], EM2, 0};
+				int16_t  EM2   = rcv_buffer[stm::RawHeader::EM_2_DRTDC] & 0xFF;
+				int16_t  em[4] = {rcv_buffer[stm::RawHeader::EM_0],
+				                  rcv_buffer[stm::RawHeader::EM_1],
+				                  EM2,
+				                  0};
 				uint64_t EM;
 				memcpy(&EM, em, sizeof(EM));
 				TLOG(TLVL_DEBUG + 1)
@@ -121,8 +124,10 @@ bool mu2e::STMUDPReceiver::getNext_(artdaq::FragmentPtrs& frags)  //getNext_pack
 				    stm::RawHeader::WORDS * sizeof(int16_t) +
 				    event_size);  // very important: caused issues with writing data when this line was missing...
 				auto dataBegin = frags.back()->dataBegin();
-				memcpy(
-				    dataBegin, rcv_buffer, stm::RawHeader::WORDS * sizeof(int16_t) + event_size);  // copy the data
+				memcpy(dataBegin,
+				       rcv_buffer,
+				       stm::RawHeader::WORDS * sizeof(int16_t) +
+				           event_size);  // copy the data
 				global_data_len += stm::RawHeader::WORDS + event_len;
 				TLOG(TLVL_DEBUG)
 				    << "006: n_data_copied at end of loop = " << global_data_len;
