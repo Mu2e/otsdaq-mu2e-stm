@@ -32,7 +32,7 @@ class STMDAQSupervisor : public CoreSupervisorBase
 	std::shared_ptr<STMfrontend> stmFE_;
 
 	// Bool for first STMDAQ config read
-	bool configured_      = false;
+	bool configured_ = false;
 
 	// STMDAQ failure received
 	bool failureReported_ = false;

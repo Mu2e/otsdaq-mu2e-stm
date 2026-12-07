@@ -50,7 +50,8 @@ void STMDAQSupervisor::transitionConfiguring(toolbox::Event::Reference e)
 
 	if(stmFE_)
 	{
-		__SUP_COUT__ << "STMDAQ already configured, skipping reconfigure (halt first)" << __E__;
+		__SUP_COUT__ << "STMDAQ already configured, skipping reconfigure (halt first)"
+		             << __E__;
 		CoreSupervisorBase::transitionConfiguring(e);
 		return;
 	}
