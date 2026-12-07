@@ -48,6 +48,14 @@ void STMDAQSupervisor::transitionConfiguring(toolbox::Event::Reference e)
 	failureReported_ = false;
 	stop::reset_stops();
 
+	if(stmFE_)
+	{
+		__SUP_COUT__ << "STMDAQ already configured, skipping reconfigure (halt first)"
+		             << __E__;
+		CoreSupervisorBase::transitionConfiguring(e);
+		return;
+	}
+
 	if(configured_)
 	{
 		Config::getInstance().reinit();
@@ -82,9 +90,17 @@ void STMDAQSupervisor::transitionStarting(toolbox::Event::Reference e)
 
 	CoreSupervisorBase::transitionStarting(e);
 
+	if(daqStarted_)
+	{
+		__SUP_COUT__ << "STMDAQ already started, skipping start (stop first)" << __E__;
+		return;
+	}
+
 	stop::reset_stops();
 	// Start STMDAQ
+	stmFE_->run_reset_readout();
 	stmFE_->start_stmdaq();
+	daqStarted_ = true;
 }
 
 //==============================================================================
@@ -118,6 +134,8 @@ void STMDAQSupervisor::transitionHalting(toolbox::Event::Reference e)
 
 	std::string commandResponse = StringMacros::exec("pgrep -f app.py | xargs kill -9");
 
+	daqStarted_ = false;
+
 	CoreSupervisorBase::transitionHalting(e);
 }
 
@@ -131,10 +149,11 @@ void STMDAQSupervisor::transitionStopping(toolbox::Event::Reference e)
 	if(stmFE_)
 	{
 		stmFE_->close_threads();
-		stmFE_->run_reset_readout();
 	}
 
 	stop::reset_stops();
+
+	daqStarted_ = false;
 
 	CoreSupervisorBase::transitionStopping(e);
 }

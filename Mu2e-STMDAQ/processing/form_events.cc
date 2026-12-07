@@ -84,12 +84,6 @@ void FormEvents::get_events(std::shared_ptr<DataStruct>& buffer)
 			// If null hb detected
 			if(EM == 0)
 			{
-				// Notify user of null hb
-				logger->log(
-				    "FormEvents::get_events: Null heartbeat detected after event " +
-				        std::to_string(current_EWT) + ".",
-				    2);
-
 				// Check rest of packet for deadbeef
 				leftInPacket = stm->check_dead_beef(
 				    data_ptr, packet_start, leftInPacket - fw_eHdr_len);
@@ -102,6 +96,13 @@ void FormEvents::get_events(std::shared_ptr<DataStruct>& buffer)
 				if(store_event(buffer, adc_count) != 0)
 					return;
 
+				// Notify user of null hb
+				logger->log(
+				    "FormEvents::get_events: Null heartbeat detected after EWT " +
+				        std::to_string(current_EWT) + ", events this run " +
+					std::to_string(EWT_count) + ".",
+				    2);
+
 				// Set first event is true for more data
 				first_event = true;
 
@@ -113,14 +114,15 @@ void FormEvents::get_events(std::shared_ptr<DataStruct>& buffer)
 			if(static_cast<uint16_t>(data_ptr[hdr_start_loc]) == BEEF &&
 			   static_cast<uint16_t>(data_ptr[hdr_start_loc + 1]) == DEAD)
 			{
-				logger->log(
-				    "FormEvents::get_events: DEADBEEFs after firmware timeout event " +
-				        std::to_string(current_EWT) + ".",
-				    2);
-
 				// Store last event
 				if(store_event(buffer, adc_count) != 0)
 					return;
+
+				logger->log(
+				    "FormEvents::get_events: DEADBEEFs after firmware timeout, EWT " +
+				        std::to_string(current_EWT) + ", events this run " + 
+					std::to_string(EWT_count) + ".",
+				    2);
 
 				// Set first event is true for more data
 				first_event = true;
@@ -280,7 +282,7 @@ int FormEvents::store_event(std::shared_ptr<DataStruct>& buffer, size_t& adc_cou
 	this_EWT.EWT       = current_EWT;  // EWT
 	this_EWT.raw.start = adc_count;    // Buffer index of start of event's ADC data
 	this_EWT.raw.len   = current_event_count;  // Length of event's ADC data in the buffer
-	eHdr_to_copy[sw_eHdr.RAW_LEN] =
+	eHdr_to_copy[stm::RawHeader::RAW_LEN] =
 	    current_event_count;      // Length of event's ADC data in header
 	this_EWT.hdr = eHdr_to_copy;  // The actual header data
 
@@ -363,9 +365,9 @@ void FormEvents::insert_missing_ewts(std::shared_ptr<DataStruct>& buffer)
 			stub.raw.prescale = false;
 
 			// Build header using existing overload: EWT set, everything else zero
-			stub.hdr                     = stm->create_sw_eHdr(missing, 0, 0, 0);
-			stub.hdr[sw_eHdr.RAW_LEN]    = 0;
-			stub.hdr[sw_eHdr.DATA_FLAGS] = static_cast<int16_t>((1 << 0) | (1 << 1));
+			stub.hdr                                  = stm->create_sw_eHdr(missing, 0, 0, 0);
+			stub.hdr[stm::RawHeader::RAW_LEN]    = 0;
+			stub.hdr[stm::RawHeader::FLAGS] |= static_cast<int16_t>((1 << 0) | (1 << 1));  // badData | missing, keep version
 
 			++buffer->EWT_count;
 			++EWT_count;

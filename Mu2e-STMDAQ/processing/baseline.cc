@@ -66,6 +66,10 @@ void Baseline::calc_baseline(std::shared_ptr<DataStruct>& buffer)
 		per_buffer_hists[window_index][b] = 0;  // reset this buffer histogram
 	}
 
+	// Overflow tracking for this buffer
+	uint64_t overflow_count = 0;
+	int16_t  overflow_max   = 0;
+
 	// Fill new buffer histogram
 	for(std::size_t i = 0; i < n; ++i)
 	{
@@ -82,18 +86,17 @@ void Baseline::calc_baseline(std::shared_ptr<DataStruct>& buffer)
 		// Overflow
 		if(sample > max_adc)
 		{
-			// Warning
-			logger->log("Baseline: Warning! ADC data has value " +
-			                std::to_string(sample) +
-			                " which is larger than the config max ADC value of " +
-			                std::to_string(int(max_adc)) + ".",
-			            2);
-			//std::this_thread::sleep_for(std::chrono::seconds(3));
-			return;
+			if(overflow_count == 0 || sample > overflow_max)
+				overflow_max = sample;
+			++overflow_count;
+			continue;
 		}
 
 		// Find bin for sample
 		int bin = int((sample - min_adc) * invw);
+
+		// Catch sample exactly at max_adc
+		if(bin == nbins) bin = nbins - 1;
 
 		// Add to histograms
 		++per_buffer_hists[window_index][bin];
@@ -102,6 +105,19 @@ void Baseline::calc_baseline(std::shared_ptr<DataStruct>& buffer)
 		// Add to counts
 		++total_window;
 		++total_all;
+	}
+
+	// Report overflows once per buffer
+	if(overflow_count > 0)
+	{
+		overflow_total += overflow_count;
+		logger->log("Baseline: Warning! " + std::to_string(overflow_count) +
+		                " sample(s) above the config max ADC value of " +
+		                std::to_string(int(max_adc)) +
+		                " in this buffer (largest = " + std::to_string(overflow_max) +
+		                "). Total overflows this run: " +
+		                std::to_string(overflow_total) + ".",
+		            2);
 	}
 
 	// Update histgrams in buffer

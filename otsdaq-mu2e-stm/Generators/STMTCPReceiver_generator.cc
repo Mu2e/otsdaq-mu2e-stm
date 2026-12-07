@@ -157,6 +157,7 @@ void STMTCPReceiver::start()
 	builder_done_.store(false);
 
 	subrun_number_ = 1;
+	event_count_   = 0;
 	prev_flag_.reset();
 
 	// Start receiver thread (handles accept + recv)
@@ -180,9 +181,7 @@ void mu2e::STMTCPReceiver::receiverThread_()
 
 	std::vector<uint8_t> byte_buffer(recv_buffer_size_);
 
-	struct pollfd listen_pfd
-	{
-	};
+	pollfd listen_pfd = {};
 	listen_pfd.fd     = listen_fd_;
 	listen_pfd.events = POLLIN;
 
@@ -269,9 +268,7 @@ void mu2e::STMTCPReceiver::receiverThread_()
 		// Data receive loop
 		// ======================================
 
-		struct pollfd client_pfd
-		{
-		};
+		pollfd client_pfd = {};
 		client_pfd.fd     = client_fd_;
 		client_pfd.events = POLLIN;
 
@@ -429,7 +426,7 @@ void mu2e::STMTCPReceiver::parserThread_()
 	EventBatch batch            = make_new_batch();
 	uint16_t   batch_spill_flag = 0;
 
-	uint16_t header_words[EVENT_HEADER_WORDS];
+	uint16_t header_words[stm::RawHeader::WORDS];
 
 	size_t expected_event_bytes = 0;
 
@@ -469,7 +466,7 @@ void mu2e::STMTCPReceiver::parserThread_()
 			}
 			else
 			{
-				for(size_t i = 0; i < EVENT_HEADER_WORDS; ++i)
+				for(size_t i = 0; i < stm::RawHeader::WORDS; ++i)
 				{
 					const uint8_t* p;
 
@@ -487,7 +484,7 @@ void mu2e::STMTCPReceiver::parserThread_()
 			}
 
 			// Anchor validation
-			if(hdr[anchor_start] != event_anchor_word_)
+			if(hdr[stm::RawHeader::ANCHOR_START] != event_anchor_word_)
 			{
 				const uint16_t* p = reinterpret_cast<const uint16_t*>(ptr);
 
@@ -508,21 +505,21 @@ void mu2e::STMTCPReceiver::parserThread_()
 				continue;
 			}
 
-			if(hdr[anchor_end] != event_anchor_word_)
+			if(hdr[stm::RawHeader::ANCHOR_END] != event_anchor_word_)
 			{
 				ring_->advanceRead(2);
 				continue;
 			}
 
-			uint16_t ps = hdr[PRESCALE];
+			auto hdr_s = reinterpret_cast<int16_t const*>(hdr);
 
-			bool raw_prescaled = (ps >> 15) & 1;
-			bool zs_prescaled  = (ps >> 7) & 1;
+			bool raw_prescaled = stm::RawHeader::rawPrescaled(hdr_s);
+			bool zs_prescaled  = stm::RawHeader::zsPrescaled(hdr_s);
 
-			uint16_t raw_len = hdr[RAW_LEN];
-			uint16_t zs_regs = hdr[ZS_REGIONS];
-			uint16_t zs_len  = hdr[ZS_LEN] + zs_regs * 2;
-			uint16_t ph_num  = hdr[PH_NUM];
+			uint16_t raw_len = stm::RawHeader::rawLength(hdr_s);
+			uint16_t zs_regs = stm::RawHeader::zsRegions(hdr_s);
+			uint16_t zs_len  = stm::RawHeader::zsLength(hdr_s) + zs_regs * 2;
+			uint16_t ph_num  = stm::RawHeader::phCount(hdr_s);
 			uint16_t ph_len  = ph_num * 2;
 
 			if(raw_prescaled)
@@ -594,7 +591,7 @@ void mu2e::STMTCPReceiver::parserThread_()
 		// Header extraction
 		// =================================================
 
-		for(size_t i = 0; i < EVENT_HEADER_WORDS; ++i)
+		for(size_t i = 0; i < stm::RawHeader::WORDS; ++i)
 		{
 			const uint8_t* p = resolveEventPointer(evt, i * 2);
 
@@ -605,17 +602,18 @@ void mu2e::STMTCPReceiver::parserThread_()
 
 		evt.header = hdr;
 
-		evt.event_num = int64_t(hdr[EWT_0]) | (int64_t(hdr[EWT_1]) << 16) |
-		                (int64_t(hdr[EWT_2]) << 32);
+		auto hdr_s2 = reinterpret_cast<int16_t const*>(hdr);
+
+		evt.event_num = stm::RawHeader::eventWindowTag(hdr_s2);
 
 		//metricMan->sendMetric("Last event window tag", evt.event_num, "status", 3, artdaq::MetricMode::LastPoint);
 
-		evt.spill_flag = hdr[EM_2_DRTDC] & 0x1;
+		evt.spill_flag = stm::RawHeader::spillFlag(hdr_s2);
 
 		// Subrun transition flag
-		evt.subrun_flag = (hdr[EM_2_DRTDC] >> 1) & 0x1;
+		evt.subrun_flag = stm::RawHeader::subrunFlag(hdr_s2);
 
-		uint16_t em4      = header_words[EM_2_DRTDC];
+		uint16_t em4      = header_words[stm::RawHeader::EM_2_DRTDC];
 		uint8_t  low_byte = em4 & 0xFF;  // Event Mode Byte 4 (per HB packet diagram)
 
 		/*TLOG(TLVL_INFO) << "Event number " << evt.event_num
@@ -931,7 +929,7 @@ bool mu2e::STMTCPReceiver::getNext_(artdaq::FragmentPtrs& frags)
 					TLOG(TLVL_INFO) << "[GETNEXT] --> Container with "
 					                << cont.block_count() << " inner fragments";
 				}  // end container check
-			}      // end Debug
+			}
 
 			frags.emplace_back(std::unique_ptr<artdaq::Fragment>(raw_ptr));
 			return true;
