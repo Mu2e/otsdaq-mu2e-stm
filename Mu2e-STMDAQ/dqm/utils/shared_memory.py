@@ -125,6 +125,8 @@ class SharedMemoryReader:
 
             elif "dqm_peak_data" in self.shm_path:
                 peak_nbins = header[-1]
+                if peak_nbins == 0:
+                    return None, None
 
                 all_hist_offset = header_size
                 window_hist_offset = all_hist_offset + (peak_nbins * 8)
