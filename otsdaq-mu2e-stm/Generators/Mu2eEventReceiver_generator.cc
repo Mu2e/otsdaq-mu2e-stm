@@ -5,7 +5,7 @@
 
 #include "artdaq/Generators/GeneratorMacros.hh"
 
-#include "trace.h"
+#include "TRACE/trace.h"
 #define TRACE_NAME "Mu2eEventReceiver"
 
 namespace mu2e
@@ -28,9 +28,7 @@ class Mu2eEventReceiver : public mu2e::Mu2eEventReceiverBase
 
 mu2e::Mu2eEventReceiver::Mu2eEventReceiver(fhicl::ParameterSet const& ps)
     : Mu2eEventReceiverBase(ps)
-{
-	TLOG(TLVL_DEBUG) << "Mu2eEventReceiver Initialized with mode " << mode_;
-}
+{ TLOG(TLVL_DEBUG) << "Mu2eEventReceiver Initialized with mode " << mode_; }
 
 mu2e::Mu2eEventReceiver::~Mu2eEventReceiver() {}
 
