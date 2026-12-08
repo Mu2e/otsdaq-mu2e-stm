@@ -10,7 +10,7 @@
   <link href="../../css/stm_layout.css" rel="stylesheet">
   <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="../../js/lib/lucide-1.88.0.min.js"></script>
   <script src="../../js/stm_dqm.js"></script>
 
   <script>
@@ -62,10 +62,10 @@
     <div class="sec-label">SPECTRA</div>
 
     <a href="STMSpectra.html">
-      <i data-lucide="activity"></i> Spectrum
+      Spectrum
     </a>
     <a href="STMNorm.html">
-      <i data-lucide="scale"></i> Normalization
+      Normalization
     </a>
 
   </div>
@@ -128,7 +128,6 @@ function clearTiming() {
     update();
 }
 
-localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
 async function update() {
     try {
@@ -146,7 +145,7 @@ async function update() {
         const missing = v("ewt_missing"), events = v("events");
         const lost = missing + events > 0 ? missing / (missing + events) : 0;
         setCard("ewtMissing", missing.toLocaleString(), lost > cfg.maxLostFraction ? "warn" : st.lost);
-        setCardSub("ewtMissingSub", (100 * lost).toFixed(4) + " % of event windows");
+        setCardSub("ewtMissingSub", (100 * lost).toFixed(2) + " % of event windows");
         setCard("ewtGaps", v("ewt_gaps").toLocaleString(), v("ewt_gaps") > 0 ? "warn" : "ok");
         setCard("ewtDup", v("ewt_duplicates").toLocaleString(), v("ewt_duplicates") > 0 ? "bad" : "ok");
         setCard("ewtBack", v("ewt_backwards").toLocaleString(), v("ewt_backwards") > 0 ? "bad" : "ok");
@@ -177,7 +176,7 @@ window.addEventListener("load", () => {
     lucide.createIcons();
 });
 
-setInterval(update, 1000);
+startPolling(update, 1000);
 update();
 
 </script>

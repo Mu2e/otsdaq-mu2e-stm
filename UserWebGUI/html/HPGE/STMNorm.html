@@ -12,8 +12,10 @@
 
     <!-- Chart.js pinned to a major-4 release; the annotation plugin is not used on this page
          (annotation 1.x targets Chart.js 3 and does not work with the unpinned latest 4.x). -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../../js/lib/chart-4.4.1.umd.min.js"></script>
+    <script src="../../js/lib/hammer-2.0.8.min.js"></script>
+    <script src="../../js/lib/chartjs-plugin-zoom-2.2.0.min.js"></script>
+    <script src="../../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../../js/stm_dqm.js"></script>
 
     <script>
@@ -70,14 +72,6 @@
         align-items:stretch;
         margin-bottom:15px;
       }
-      .spectrum-controls {
-        display:flex; justify-content:flex-end; align-items:center;
-        gap:14px; margin:4px 0 8px; font-size:12px;
-      }
-      .spectrum-controls label {
-        display:flex; align-items:center; gap:5px; cursor:pointer; user-select:none;
-      }
-      .spectrum-controls input { accent-color:var(--accent); }
 
       .spectrum-card { min-width:0; }
       .spectrum-card canvas { width:100% !important; height:520px !important; }
@@ -88,7 +82,28 @@
         border:1px solid var(--border); border-radius:5px;
         background:var(--bg-nav); color:var(--text-main);
       }
-      .peak-chart-wrap { position:relative; height:310px; }
+      .peak-chart-wrap { position:relative; height:280px; }
+      /* Pull distribution under the peak fit. */
+      .pull-chart-wrap { position:relative; height:170px; margin-top:6px; }
+      /* Per-peak numbers under the plots: one row for the fit, one for the pulls. */
+      .peak-stats { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 10px;
+                    margin-top:6px; font-size:12px; font-variant-numeric:tabular-nums; }
+      .peak-stats .ps-label { font-weight:600; }
+      .peak-stats .ps-items { display:flex; flex-wrap:wrap; gap:2px 14px; min-width:0; }
+      .peak-stats .ps-item { white-space:nowrap; }
+      /* Normalization formula (stacked fraction) and its factor table */
+      .formula { display:flex; align-items:center; justify-content:center; gap:10px;
+                 font-size:16px; margin:4px 0 10px; min-height:52px; color:var(--text-main); }
+      .formula .frac { display:inline-flex; flex-direction:column; align-items:center; }
+      .formula .num { padding:0 6px 2px; }
+      .formula .den { padding:2px 6px 0; border-top:1px solid currentColor; }
+      .factor-table { margin:0 auto; border-collapse:collapse; font-size:12px;
+                      font-variant-numeric:tabular-nums; color:var(--text-main); }
+      .factor-table th, .factor-table td { padding:3px 10px; border-bottom:1px solid var(--border); }
+      .factor-table thead th { font-weight:600; }
+      .factor-table tbody th { text-align:left; font-weight:600; }
+      .factor-table td.v, .factor-table th.v { text-align:center; min-width:70px; }
+      .factor-note { text-align:center; margin-top:6px; }
       /* One table per row: side by side they need horizontal scrolling. */
       .norm-tables-row {
         display:grid;
@@ -96,6 +111,9 @@
         gap:15px;
       }
       .norm-tables-row .card { min-width:0; }
+      .factors-row { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:15px; }
+      .factors-row .card { min-width:0; overflow-x:auto; }
+      @media (max-width: 800px) { .factors-row { grid-template-columns:minmax(0, 1fr); } }
       .history-wrap { position:relative; height:300px; }
       @media (max-width: 1050px) {
         .spectrum-row { grid-template-columns:minmax(0, 1.6fr) minmax(250px, 1fr); }
@@ -103,7 +121,7 @@
       }
       @media (max-width: 800px) {
         .spectrum-row, .norm-tables-row { grid-template-columns:1fr; }
-        .peak-chart-wrap { height:280px; }
+        .peak-chart-wrap { height:250px; }
       }
 
       .table-wrap { overflow-x:auto; }
@@ -118,6 +136,12 @@
       .snapshot-status.success { border-left:4px solid #2e9d62; }
       .snapshot-status.warning { border-left:4px solid #c49a35; }
       .snapshot-status.error   { border-left:4px solid #c64b4b; }
+      .picker-row { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:10px 0; font-size:13px; }
+      .picker-row select { padding:3px 6px; }
+      .card-head .btns { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+      .zoom-hint { font-size:11px; opacity:0.55; margin-top:4px; }
+      .snapshot-warning { margin:8px 0; padding:8px 12px; border-radius:6px; border-left:4px solid #ff9800;
+                          background:rgba(255,152,0,0.12); font-size:13px; }
     </style>
   </head>
 
@@ -157,10 +181,10 @@
         <div class="sec-label">SPECTRA</div>
 
         <a href="STMSpectra.html">
-          <i data-lucide="activity"></i> Spectrum
+          Spectrum
         </a>
         <a class="active" href="STMNorm.html">
-          <i data-lucide="scale"></i> Normalization
+          Normalization
         </a>
       </div>
     </div>
@@ -168,9 +192,19 @@
     <div class="main">
       <h1>STM Normalization</h1>
       <div id="snapshotInfo" style="opacity:0.6; font-size:12px;">Waiting for completed subrun...</div>
+      <div id="snapshotWarning" class="snapshot-warning" style="display:none;"></div>
+      <div class="picker-row">
+        <span>Snapshot:</span>
+        <label>Run <select id="pickRun" title="Run to show; Latest (live) follows new subruns"></select></label>
+        <label>Subrun <select id="pickSubrun" title="Completed subrun of that run"></select></label>
+        <button type="button" id="pickLatest" title="Back to the latest snapshot, updating live">Latest</button>
+      </div>
 
       <div class="card">
-        <h3>Run status and normalization factors</h3>
+        <div class="card-head">
+          <h3>Run status</h3>
+          <div class="btns"><button type="button" id="copySummary" title="Copy run/subrun normalization as text, e.g. for the elog">Copy Summary</button></div>
+        </div>
         <div class="metric-grid">
           <div class="metric">
             <div class="label">Run / completed subrun</div>
@@ -194,22 +228,41 @@
         </div>
         <div id="runNormStatus" class="snapshot-status">Run status: waiting for data.</div>
         <div id="subrunNormStatus" class="snapshot-status">Subrun status: waiting for data.</div>
-        <div id="factorSummary" class="hint" style="margin-top:14px;"></div>
-        <div id="calibrationSummary" class="hint" style="margin-top:12px;"></div>
+      </div>
+
+      <!-- Normalization formula + factors (left), energy calibration (right) -->
+      <div class="factors-row">
+        <div class="card">
+          <div class="card-head"><h3>Normalization</h3></div>
+          <div id="factorSummary"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Calibration</h3></div>
+          <div id="calibrationSummary"></div>
+        </div>
       </div>
 
       <!-- Row 1: cumulative run spectrum with per-line diagnostics -->
       <div class="spectrum-row">
         <div class="card spectrum-card">
-          <h3>Run spectrum — cumulative</h3>
-          <div class="spectrum-controls">
-            <label><input type="checkbox" id="runLogY"> Log Y axis</label>
+          <div class="card-head">
+            <h3>Run spectrum — cumulative</h3>
+            <div class="btns">
+              <button type="button" onclick="runSpectrumChart.resetZoom()">Reset Zoom</button>
+              <button type="button" id="runLogY">Toggle Log Scale</button>
+              <button type="button" onclick="savePng(runSpectrumChart, 'run_spectrum')">PNG</button>
+              <button type="button" onclick="saveSpectrumCsv('run')">CSV</button>
+            </div>
           </div>
           <div class="hint" id="runSpectrumInfo">Waiting for run snapshot...</div>
           <canvas id="runSpectrumChart"></canvas>
+          <div class="zoom-hint" data-zoom-hint></div>
         </div>
         <div class="card">
-          <h3>Run peak diagnostics</h3>
+          <div class="card-head">
+            <h3>Run peak diagnostics</h3>
+            <div class="btns"><button type="button" onclick="savePng([runPeakChart, runPullChart], 'run_peak')">PNG</button></div>
+          </div>
           <div class="peak-selector-row">
             <label for="runPeakSelect">Peak</label>
             <select id="runPeakSelect" class="peak-select">
@@ -217,6 +270,7 @@
             </select>
           </div>
           <div class="peak-chart-wrap"><canvas id="runPeakChart"></canvas></div>
+          <div class="pull-chart-wrap"><canvas id="runPullChart"></canvas></div>
           <div class="hint" id="runPeakInfo"></div>
         </div>
       </div>
@@ -224,15 +278,24 @@
       <!-- Row 2: latest completed subrun spectrum and diagnostics -->
       <div class="spectrum-row">
         <div class="card spectrum-card">
-          <h3>Subrun spectrum — latest completed subrun</h3>
-          <div class="spectrum-controls">
-            <label><input type="checkbox" id="subrunLogY"> Log Y axis</label>
+          <div class="card-head">
+            <h3 id="subrunSpectrumTitle">Subrun spectrum — latest completed subrun</h3>
+            <div class="btns">
+              <button type="button" onclick="subrunSpectrumChart.resetZoom()">Reset Zoom</button>
+              <button type="button" id="subrunLogY">Toggle Log Scale</button>
+              <button type="button" onclick="savePng(subrunSpectrumChart, 'subrun_spectrum')">PNG</button>
+              <button type="button" onclick="saveSpectrumCsv('subrun')">CSV</button>
+            </div>
           </div>
           <div class="hint" id="subrunSpectrumInfo">Waiting for subrun snapshot...</div>
           <canvas id="subrunSpectrumChart"></canvas>
+          <div class="zoom-hint" data-zoom-hint></div>
         </div>
         <div class="card">
-          <h3>Subrun peak diagnostics</h3>
+          <div class="card-head">
+            <h3>Subrun peak diagnostics</h3>
+            <div class="btns"><button type="button" onclick="savePng([subrunPeakChart, subrunPullChart], 'subrun_peak')">PNG</button></div>
+          </div>
           <div class="peak-selector-row">
             <label for="subrunPeakSelect">Peak</label>
             <select id="subrunPeakSelect" class="peak-select">
@@ -240,6 +303,7 @@
             </select>
           </div>
           <div class="peak-chart-wrap"><canvas id="subrunPeakChart"></canvas></div>
+          <div class="pull-chart-wrap"><canvas id="subrunPullChart"></canvas></div>
           <div class="hint" id="subrunPeakInfo"></div>
         </div>
       </div>
@@ -257,10 +321,16 @@
       </div>
 
       <div class="card">
-        <h3>Run normalization history</h3>
+        <div class="card-head">
+          <h3>Run normalization history</h3>
+          <div class="btns">
+            <button type="button" onclick="savePng(historyChart, 'history')">PNG</button>
+            <button type="button" onclick="saveHistoryCsv()">CSV</button>
+          </div>
+        </div>
         <div class="history-wrap"><canvas id="historyChart"></canvas></div>
         <div class="hint">
-          One point per completed subrun received while this page is open; cleared when the run changes.
+          <span id="historyHintHead">One point per completed subrun of the run.</span>
           The value is the cumulative run <span class="stm-nsym">N<sub>μ</sub></span> (not a rate)<span id="historyHintTail">; dashed lines show ±1σ</span>.
         </div>
       </div>
@@ -278,13 +348,20 @@
       let subrunSpectrumChart = null;
       let runPeakChart = null;
       let subrunPeakChart = null;
+      let runPullChart = null;
+      let subrunPullChart = null;
       let historyChart = null;
       let latestSnapshot = null;
       let lastSnapshotKey = null;
       let lastSnapshotFetchedAt = null;
       let historyRun = null;
-      let history = [];
+      let history = [];            // in-page history (producers without history.jsonl)
+      let historyPoints = [];      // what the history chart shows
+      let historyEntries = null;   // run_<R>/history.jsonl of the shown run
+      let liveData = null;         // last main DQM status (old-snapshot warning)
       let polling = false;
+      let refreshAgain = false;
+      let pollCount = 0;
 
       // ===== Helpers ========================================================
       function getColors() {
@@ -340,7 +417,7 @@
             interaction:{mode:"nearest", axis:"x", intersect:false},
             scales:{
               x:{type:"linear", ...axisStyle(c, "Energy (keV)")},
-              y:{type:"linear", ...axisStyle(c, "Counts / bin")}
+              y:{type:"logarithmic", ...axisStyle(c, "Counts / bin")}  // log by default
             },
             plugins:{legend:{labels:{color:c.text}}}
           }
@@ -373,12 +450,51 @@
         });
       }
 
+      // Pull distribution: (data − model)/√model of every bin in the line's local
+      // fit window (spectrum.residuals from STMSpectrumProducer), histogrammed.
+      // A good fit gives a unit Gaussian (mean 0, RMS 1).
+      const PULL_RANGE = 5, PULL_BIN = 0.5;
+      const PULL_CENTRES = Array.from({length:2 * PULL_RANGE / PULL_BIN}, (_, k) => -PULL_RANGE + (k + 0.5) * PULL_BIN);
+
+      function makePullChart(canvasId) {
+        const c = getColors();
+        return new Chart(document.getElementById(canvasId), {
+          type:"bar",
+          data:{datasets:[
+            {label:"Pulls", data:[], backgroundColor:"rgba(0,229,255,0.55)", borderColor:c.accent, borderWidth:1,
+             barPercentage:1, categoryPercentage:1, grouped:false},
+            {type:"line", label:"Unit Gaussian", data:[], borderColor:c.model, borderWidth:1.5, borderDash:[6,3],
+             pointRadius:0, fill:false, tension:0.3}
+          ]},
+          options:{
+            responsive:true,
+            maintainAspectRatio:false,
+            animation:false,
+            parsing:false,
+            scales:{
+              x:{type:"linear", min:-PULL_RANGE, max:PULL_RANGE, ...axisStyle(c, "Pull (data − model)/√model"),
+                 ticks:{color:c.text, font:{size:9}, stepSize:1}},
+              y:{type:"linear", beginAtZero:true, ...axisStyle(c, "Bins"),
+                 ticks:{color:c.text, font:{size:9}, maxTicksLimit:4, precision:0}}
+            },
+            plugins:{
+              legend:{labels:{color:c.text, boxWidth:12, font:{size:10}}},
+              tooltip:{callbacks:{label:ctx => ctx.datasetIndex === 0
+                ? ctx.parsed.y + " bin(s) at " + formatNumber(ctx.parsed.x - PULL_BIN / 2, 1) + " to " + formatNumber(ctx.parsed.x + PULL_BIN / 2, 1)
+                : "expected " + formatNumber(ctx.parsed.y, 1)}}
+            }
+          }
+        });
+      }
+
       function buildCharts() {
         const c = getColors();
         runSpectrumChart = makeSpectrumChart("runSpectrumChart", "Run cumulative spectrum");
         subrunSpectrumChart = makeSpectrumChart("subrunSpectrumChart", "Latest subrun spectrum");
         runPeakChart = makePeakChart("runPeakChart");
         subrunPeakChart = makePeakChart("subrunPeakChart");
+        runPullChart = makePullChart("runPullChart");
+        subrunPullChart = makePullChart("subrunPullChart");
         historyChart = new Chart(document.getElementById("historyChart"), {
           type:"line",
           data:{labels:[], datasets:[
@@ -399,7 +515,14 @@
         });
         // stm_dqm.js toggleTheme() recolours every chart in window.charts
         // through applyThemeToChart(), which this page provides below.
-        window.charts = [runSpectrumChart, subrunSpectrumChart, runPeakChart, subrunPeakChart, historyChart];
+        window.charts = [runSpectrumChart, subrunSpectrumChart, runPeakChart, subrunPeakChart,
+                         runPullChart, subrunPullChart, historyChart];
+
+        // Zoom/pan on the spectra; log/linear as last chosen in this browser (log by default).
+        [runSpectrumChart, subrunSpectrumChart].forEach(enableChartZoom);
+        document.querySelectorAll("[data-zoom-hint]").forEach(el => el.textContent = STM_ZOOM_HINT);
+        setChartLogY(runSpectrumChart, "norm.run", getStmSetting("log.norm.run", true));
+        setChartLogY(subrunSpectrumChart, "norm.subrun", getStmSetting("log.norm.subrun", true));
       }
 
       function applyThemeToChart(chart) {
@@ -426,9 +549,8 @@
         const model = stmFitModel(spectrum);
         chart.data.datasets[1].data = model ? model.map((y, i) => ({x:xAt(i), y})) : [];
 
-        // Show 50 keV-3 MeV when calibrated, otherwise the full ADC range.
-        chart.options.scales.x.min = cal ? 50 : 0;
-        chart.options.scales.x.max = cal ? 3000 : hist.length * w;
+        // Show 50 keV-3 MeV when calibrated, otherwise the full ADC range (kept while zoomed in).
+        setChartXRange(chart, cal ? 50 : 0, cal ? 3000 : hist.length * w);
         chart.options.scales.x.title.text = cal ?
           "Energy (keV; 50–3000)" : "ADC (calibration unavailable; full range)";
         chart.update("none");
@@ -439,12 +561,14 @@
         return lines.find(line => Number(line.energy_keV) === Number(energy)) || null;
       }
 
-      function updatePeakChart(chart, infoId, spectrum, norm, energy) {
+      function updatePeakChart(chart, pullChart, infoId, spectrum, norm, energy) {
         const line = getLine(norm, energy);
         const info = document.getElementById(infoId);
         const clear = message => {
-          chart.data.datasets.forEach(ds => ds.data = []);
-          chart.update("none");
+          for (const c of [chart, pullChart]) {
+            c.data.datasets.forEach(ds => ds.data = []);
+            c.update("none");
+          }
           info.textContent = message;
         };
         if (!spectrum || !Array.isArray(spectrum.histogram) || !line) {
@@ -479,11 +603,64 @@
         chart.options.scales.x.max = (last + 1) * w;
         chart.update("none");
 
-        info.textContent =
-          "Centre " + formatNumber(line.mean_adc, 2) + " ADC; σ " + formatNumber(line.sigma_adc, 2) +
-          " ADC; integration bins " + lo + "–" + hi +
-          "; net " + formatWithError(line.net, line.net_error, 0) +
-          "; " + formatNumber(line.significance, 1) + "σ.";
+        const pulls = updatePullChart(pullChart, spectrum, energy, first, last);
+        const peak = (spectrum.peaks || []).find(p => Number(p.energy) === Number(energy));
+        // Compact two-row summary: peak fit, then pulls in the fit window.
+        const rows = [
+          ["Peak", [["μ", formatNumber(line.mean_adc, 2) + " ADC"], ["σ", formatNumber(line.sigma_adc, 2) + " ADC"],
+                    ["bins", lo + "–" + hi], ["N<sub>net</sub>", formatWithError(line.net, line.net_error, 0)],
+                    ["Z", formatNumber(line.significance, 1) + "σ"],
+                    ["χ²/ndf", Number.isFinite(Number(peak?.fit_chi2_ndf)) ? formatNumber(peak.fit_chi2_ndf, 2) : "--"]]],
+          ["Pulls", pulls
+            ? [["window", pulls.lo + "–" + pulls.hi], ["n", pulls.n],
+               ["χ²/n", formatNumber(pulls.chi2, 1) + "/" + pulls.n],
+               ["mean", formatNumber(pulls.mean, 2)], ["RMS", formatNumber(pulls.rms, 2)],
+               ["|p|>" + PULL_RANGE, pulls.outside]]
+            : [["", "none in this snapshot"]]]
+        ];
+        // One row per group; the values wrap inside the card instead of overflowing.
+        info.innerHTML = '<div class="peak-stats">' + rows.map(([label, items]) =>
+          '<span class="ps-label">' + label + '</span><span class="ps-items">' + items.map(([k, v]) =>
+            '<span class="ps-item">' + (k ? k + " = " : "") + escapeHtml(String(v)) + "</span>"
+          ).join("") + "</span>").join("") + "</div>";
+      }
+
+      // Histogram of the pulls in the line's local fit window (BEAM: from the
+      // producer's local background; falls back to the bins shown above).
+      // Returns the pull statistics, or null when the snapshot has no residuals.
+      function updatePullChart(chart, spectrum, energy, first, last) {
+        const res = spectrum.residuals;
+        const clear = () => { chart.data.datasets.forEach(ds => ds.data = []); chart.update("none"); return null; };
+        if (!Array.isArray(res) || !res.length) return clear();
+        const lb = (spectrum.peaks || []).find(p => Number(p.energy) === Number(energy))?.local_background;
+        let lo = first, hi = last;
+        if (lb?.valid && Number.isFinite(Number(lb.first_bin)) && Number.isFinite(Number(lb.last_bin))) {
+          lo = Math.max(0, Number(lb.first_bin));
+          hi = Math.min(res.length - 1, Number(lb.last_bin));
+        }
+        // SOURCE (no global background): bins the fit left out stay exactly 0 in
+        // the producer's residuals; leave those out.
+        const skipZero = spectrum.background_fit?.model === "none";
+        const counts = PULL_CENTRES.map(() => 0);
+        let n = 0, sum = 0, sum2 = 0, outside = 0;
+        for (let i = lo; i <= hi; i++) {
+          const v = Number(res[i]);
+          if (!Number.isFinite(v) || (skipZero && v === 0)) continue;
+          n++; sum += v; sum2 += v * v;
+          if (Math.abs(v) >= PULL_RANGE) outside++;
+          const k = Math.min(counts.length - 1, Math.max(0, Math.floor((v + PULL_RANGE) / PULL_BIN)));
+          counts[k]++;  // beyond ±5 goes into the edge bins
+        }
+        if (!n) return clear();
+        chart.data.datasets[0].data = PULL_CENTRES.map((x, k) => ({x, y:counts[k]}));
+        const gauss = [];
+        for (let x = -PULL_RANGE; x <= PULL_RANGE + 1e-9; x += 0.1) {
+          gauss.push({x, y:n * PULL_BIN * Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI)});
+        }
+        chart.data.datasets[1].data = gauss;
+        chart.update("none");
+        const mean = sum / n;
+        return {n, chi2:sum2, mean, rms:Math.sqrt(Math.max(0, sum2 / n - mean * mean)), outside, lo, hi};
       }
 
       // ===== Tables and status ==============================================
@@ -584,72 +761,125 @@
           : "";
 
         const res = spectrum.resolution || {};
-        const fwhmText = lineSet.norm.map(l =>
-          formatNumber(res["fwhm_keV_" + l.key], 2) + " keV at " + l.label).join(", ");
-        document.getElementById("calibrationSummary").textContent =
-          "Calibration: E = " + formatNumber(cal.a, 6) + " × ADC + " + formatNumber(cal.b, 3) +
-          " keV (" + status + "). Resolution FWHM: " + fwhmText + ".";
+        // Same layout as the normalization card: formula, then a symbol table.
+        const checkText = check ? (normalization["validation_" + check.key] || "--") : null;
+        document.getElementById("calibrationSummary").innerHTML =
+          '<div class="formula"><span>E = a · ADC + b</span></div>' +
+          '<table class="factor-table"><tbody>' +
+          "<tr><th>a</th><td>Gain</td><td class=\"v\">" + escapeHtml(formatNumber(cal.a, 6)) + " keV/ADC</td></tr>" +
+          "<tr><th>b</th><td>Offset</td><td class=\"v\">" + escapeHtml(formatNumber(cal.b, 3)) + " keV</td></tr>" +
+          "<tr><th>Status</th><td>From lines</td><td class=\"v\">" + escapeHtml(status) + "</td></tr>" +
+          (check ? "<tr><th>Check</th><td>" + escapeHtml(check.label) + "</td><td class=\"v\">" +
+                   escapeHtml(checkText) + "</td></tr>" : "") +
+          lineSet.norm.map(l => "<tr><th>FWHM</th><td>" + escapeHtml(l.label) + "</td><td class=\"v\">" +
+            escapeHtml(formatNumber(res["fwhm_keV_" + l.key], 2)) + " keV</td></tr>").join("") +
+          "</tbody></table>";
 
         const f = normalization.factors || {};
-        const pair = (prefix, digits) => n1 && n2
-          ? formatNumber(f[prefix + n1.key], digits) + "/" + formatNumber(f[prefix + n2.key], digits)
-          : "--";
-        const pairLabel = n1 && n2 ? n1.key + "/" + n2.key : "--";
-        document.getElementById("factorSummary").textContent =
-          (lineSet.mode === "SOURCE"
-            ? "SOURCE mode: the pages show the integral (net) counts of each line. The corrected " +
-              "values below are still computed and kept in the snapshot JSON for reference. "
-            : "") +
-          (lineSet.mode === "SOURCE" ? "Corrected N" : "Nμ") + " = net × pileup / (acceptance × algorithm eff. × peak eff. × yield). " +
-          "Integration ±" + formatNumber(normalization.integration_sigma, 1) + "σ; " +
-          "threshold " + formatNumber(normalization.significance_threshold, 1) + "σ; " +
-          "acceptance " + formatNumber(f.geometric_acceptance, 6) + "; " +
-          "algorithm eff. " + formatNumber(f.algorithm_efficiency, 4) + "; " +
-          "pileup " + formatNumber(f.pileup_correction, 4) + "; " +
-          "yield " + pairLabel + " " + pair("yield_", 3) + "; " +
-          "peak eff. " + pairLabel + " " + pair("efficiency_", 4) + ".";
+        // Formula as a stacked fraction, then a symbol table: global factors span
+        // both line columns, line factors get one column per normalization line.
+        // SOURCE: source in front of the detector, so no C_GA / ε_alg / C_PU.
+        const sub = (sym, i) => sym + "<sub>" + i + "</sub>";
+        const val = v => escapeHtml(Number.isFinite(Number(v)) ? String(Number(v)) : "--");
+        const source = lineSet.mode === "SOURCE";
+        const normLines = [n1, n2].filter(Boolean);
+        const frac = (lhs, num, den) => '<div class="formula"><span>' + lhs + ' =</span>' +
+          '<span class="frac"><span class="num">' + num + '</span><span class="den">' + den +
+          "</span></span></div>";
+        const sp = " · ";
+        const formula = source
+          ? frac("N", sub("N", "γ"), sub("ε", "pk") + sp + "Y")
+          : frac(sub("N", "μ"), sub("N", "γ") + sp + sub("C", "PU"),
+                 sub("C", "GA") + sp + sub("ε", "alg") + sp + sub("ε", "pk") + sp + "Y");
+        const globalRow = (sym, what, v) => "<tr><th>" + sym + "</th><td>" + what +
+          '</td><td class="v" colspan="' + normLines.length + '">' + val(v) + "</td></tr>";
+        const lineRow = (sym, what, prefix) => "<tr><th>" + sym + "</th><td>" + what + "</td>" +
+          normLines.map(n => '<td class="v">' + val(f[prefix + n.key]) + "</td>").join("") + "</tr>";
+        document.getElementById("factorSummary").innerHTML = formula +
+          '<table class="factor-table"><thead><tr><th></th><th></th>' +
+          normLines.map(n => '<th class="v">' + escapeHtml(n.key) + " keV</th>").join("") +
+          "</tr></thead><tbody>" +
+          (source ? "" : globalRow(sub("C", "GA"), "Acceptance", f.geometric_acceptance) +
+                         globalRow(sub("ε", "alg"), "Algorithm eff.", f.algorithm_efficiency) +
+                         globalRow(sub("C", "PU"), "Pileup", f.pileup_correction)) +
+          lineRow("Y", "Yield", "yield_") +
+          lineRow(sub("ε", "pk"), "Peak eff.", "efficiency_") +
+          "</tbody></table>" +
+          '<div class="factor-note">' + sub("N", "γ") + " = net counts in ±" +
+          val(normalization.integration_sigma) + "σ · line used if Z ≥ " +
+          val(normalization.significance_threshold) + "σ</div>";
       }
 
-      function updateHistory(snapshot) {
-        const runNorm = snapshot.normalization?.run;
-        if (historyRun !== snapshot.run) {
-          history = [];
-          historyRun = snapshot.run;
-        }
-        if (historyMode !== currentMode) {
-          history = [];
-          historyMode = currentMode;
-        }
+      // One history point from a history.jsonl entry or a snapshot's normalization.run
+      // (both carry nmu, nmu_error and lines[].net/net_error).
+      function historyPoint(subrun, runNorm, lineSet) {
         if (currentMode === "SOURCE") {
-          // One series per normalization line: its cumulative run integral (net) counts.
-          const integrals = stmLineIntegrals(runNorm, stmLineSet(snapshot));
-          if (integrals.every(x => x.net === null)) return;
-          history.push({label:String(snapshot.subrun), series:integrals.map(x => x.net)});
+          const integrals = stmLineIntegrals(runNorm, lineSet);
+          if (integrals.every(x => x.net === null)) return null;
+          return {label:String(subrun), subrun, series:integrals.map(x => x.net), errors:integrals.map(x => x.error)};
+        }
+        const value = Number(runNorm?.nmu);
+        if (!Number.isFinite(value)) return null;
+        const error = Number(runNorm?.nmu_error);
+        const e = Number.isFinite(error) ? error : 0;
+        return {label:String(subrun), subrun, value, error:e, upper:value + e, lower:value - e};
+      }
+
+      // Rebuild the history of the shown run from run_<R>/history.jsonl (written by
+      // the spectrum producer), up to the shown subrun. Older producers do not
+      // write it: then collect points while the page is open, as before.
+      async function updateHistory(snapshot) {
+        const lineSet = stmLineSet(snapshot);
+        historyEntries = await fetchRunHistory(snapshot.run, DETECTOR).catch(() => null);
+        const head = document.getElementById("historyHintHead");
+        if (historyEntries && historyEntries.length) {
+          historyPoints = historyEntries
+            .filter(e => e.subrun <= snapshot.subrun && (e.mode ?? currentMode) === currentMode)
+            .map(e => historyPoint(e.subrun, e, lineSet))
+            .filter(Boolean)
+            .slice(-MAX_HISTORY);
+          head.textContent = "One point per completed subrun of run " + snapshot.run +
+            (snapshotPicker.isLive() ? "." : " up to subrun " + snapshot.subrun + ".");
+        } else if (snapshotPicker.isLive()) {
+          if (historyRun !== snapshot.run || historyMode !== currentMode) {
+            history = [];
+            historyRun = snapshot.run;
+            historyMode = currentMode;
+          }
+          const point = historyPoint(snapshot.subrun, snapshot.normalization?.run, lineSet);
+          if (point && history[history.length - 1]?.subrun !== point.subrun) history.push(point);
           if (history.length > MAX_HISTORY) history.shift();
-          historyChart.data.labels = history.map(p => p.label);
+          historyPoints = history;
+          head.textContent = "One point per completed subrun received while this page is open " +
+            "(this DQM version keeps no run history file); cleared when the run changes.";
+        } else {
+          historyPoints = [];
+          head.textContent = "No history file for run " + snapshot.run + " (written by newer DQM versions only).";
+        }
+        drawHistory(snapshot, lineSet);
+      }
+
+      function drawHistory(snapshot, lineSet) {
+        const points = historyPoints;
+        historyChart.data.labels = points.map(p => p.label);
+        if (currentMode === "SOURCE") {
+          const integrals = stmLineIntegrals(snapshot.normalization?.run, lineSet);
           integrals.forEach((x, k) => {
             historyChart.data.datasets[k].label = "Cumulative " + x.label + " integral";
-            historyChart.data.datasets[k].data = history.map(p => p.series?.[k] ?? null);
+            historyChart.data.datasets[k].data = points.map(p => p.series?.[k] ?? null);
           });
           historyChart.data.datasets[2].data = [];
           historyChart.options.plugins.legend.labels.filter = item => item.datasetIndex < 2;
           document.getElementById("historyHintTail").textContent =
-            "; solid " + integrals[0].label + ", dashed " + integrals[1].label;
+            "; solid " + (integrals[0]?.label ?? "") + ", dashed " + (integrals[1]?.label ?? "");
           historyChart.options.scales.y.title.text = "Cumulative integral counts";
         } else {
-          const value = Number(runNorm?.nmu);
-          if (!Number.isFinite(value)) return;
-          const error = Number(runNorm?.nmu_error);
-          const e = Number.isFinite(error) ? error : 0;
-          history.push({label:String(snapshot.subrun), value, upper:value + e, lower:value - e});
-          if (history.length > MAX_HISTORY) history.shift();
-          historyChart.data.labels = history.map(p => p.label);
           historyChart.data.datasets[0].label = "Cumulative run Nμ";
           historyChart.data.datasets[1].label = "+1σ";
           document.getElementById("historyHintTail").textContent = "; dashed lines show ±1σ";
-          historyChart.data.datasets[0].data = history.map(p => p.value);
-          historyChart.data.datasets[1].data = history.map(p => p.upper);
-          historyChart.data.datasets[2].data = history.map(p => p.lower);
+          historyChart.data.datasets[0].data = points.map(p => p.value);
+          historyChart.data.datasets[1].data = points.map(p => p.upper);
+          historyChart.data.datasets[2].data = points.map(p => p.lower);
           historyChart.options.plugins.legend.labels.filter = item => item.datasetIndex === 0;
           historyChart.options.scales.y.title.text = "Cumulative Nμ";
         }
@@ -713,7 +943,8 @@
         renderLineTable("subrunLineTable", subrunNorm);
         updateLineSelectors(snapshot);
         updatePeakCharts();
-        updateHistory(snapshot);
+        document.getElementById("subrunSpectrumTitle").textContent = snapshotPicker.isLive()
+          ? "Subrun spectrum — latest completed subrun" : "Subrun spectrum — subrun " + snapshot.subrun;
       }
 
       // Fill the peak selectors with the snapshot's lines; keep the selection while
@@ -739,25 +970,27 @@
         if (!latestSnapshot) return;
         const spectrum = latestSnapshot.spectrum || {};
         const normalization = latestSnapshot.normalization || {};
-        updatePeakChart(runPeakChart, "runPeakInfo", spectrum.run, normalization.run,
+        updatePeakChart(runPeakChart, runPullChart, "runPeakInfo", spectrum.run, normalization.run,
                         Number(document.getElementById("runPeakSelect").value));
-        updatePeakChart(subrunPeakChart, "subrunPeakInfo", spectrum.subrun, normalization.subrun,
+        updatePeakChart(subrunPeakChart, subrunPullChart, "subrunPeakInfo", spectrum.subrun, normalization.subrun,
                         Number(document.getElementById("subrunPeakSelect").value));
       }
 
       function updateSnapshotInfo(extra) {
         const el = document.getElementById("snapshotInfo");
+        const live = snapshotPicker.isLive();
         if (!latestSnapshot) {
-          el.textContent = extra || "Waiting for completed subrun...";
+          el.textContent = extra || (live ? "Waiting for completed subrun..." : "Loading snapshot...");
           return;
         }
         const ts = Number(latestSnapshot.timestamp);
         const written = Number.isFinite(ts) ? new Date(ts * 1000) : null;
         const ageMin = written ? (Date.now() - written.getTime()) / 60000 : null;
         el.textContent =
-          "Last completed snapshot: run " + latestSnapshot.run + ", subrun " + latestSnapshot.subrun +
+          (live ? "Last completed snapshot: run " : "Showing earlier snapshot (not live; \"Latest\" to follow new subruns): run ") +
+          latestSnapshot.run + ", subrun " + latestSnapshot.subrun +
           (written ? ", written " + written.toLocaleString() + " (" + formatNumber(ageMin, 1) + " min ago)" : "") +
-          ". Checked " + new Date().toLocaleTimeString() + "." + (extra ? " " + extra : "");
+          (live ? ". Checked " + new Date().toLocaleTimeString() + "." : ".") + (extra ? " " + extra : "");
       }
 
       // ===== Polling ========================================================
@@ -766,26 +999,40 @@
       async function updateBannerFromDQM() {
         try {
           const data = await fetchSTM();
-          if (data && typeof data === "object" && typeof updateBanner === "function") updateBanner(data);
+          if (data && typeof data === "object") {
+            liveData = data;
+            if (typeof updateBanner === "function") updateBanner(data);
+          }
         } catch (err) {
           console.warn("STMNorm: main DQM JSON unavailable:", err);
         }
       }
 
       async function updateNormalization() {
-        const update = await fetchNormalizationSnapshot(lastSnapshotKey, DETECTOR);
-        if (!update) return;  // no new completed subrun
-        latestSnapshot = update.snapshot;
-        lastSnapshotKey = update.key;  // set only after a successful fetch, so failures are retried
+        let snapshot, key;
+        if (snapshotPicker.isLive()) {
+          const update = await fetchNormalizationSnapshot(lastSnapshotKey, DETECTOR);
+          if (!update) return;  // no new completed subrun
+          snapshot = update.snapshot;
+          key = update.key;
+        } else {
+          key = snapshotPicker.run + ":" + snapshotPicker.subrun;
+          if (key === lastSnapshotKey || snapshotPicker.subrun === null) return;
+          snapshot = await fetchSnapshot(snapshotPicker.run, snapshotPicker.subrun, DETECTOR);
+        }
+        latestSnapshot = snapshot;
+        lastSnapshotKey = key;  // set only after a successful fetch, so failures are retried
         lastSnapshotFetchedAt = Date.now();
-        renderSnapshot(update.snapshot);
+        renderSnapshot(snapshot);
+        await updateHistory(snapshot);
       }
 
       async function updateAll() {
-        if (polling) return;  // never let slow requests pile up
+        if (polling) { refreshAgain = true; return; }  // never let slow requests pile up
         polling = true;
         try {
           await updateBannerFromDQM();
+          if (pollCount++ % 15 === 0) await snapshotPicker.refreshIndex();  // new subruns appear
           try {
             await updateNormalization();
             updateSnapshotInfo();
@@ -793,17 +1040,97 @@
             console.error("STMNorm update failed:", err);
             updateSnapshotInfo("Normalization update failed: " + (err.message || err));
           }
+          showSnapshotWarning(snapshotPicker.isLive()
+            ? snapshotStaleWarning(latestSnapshot, liveData, historyEntries) : "");
         } finally {
           polling = false;
+          if (refreshAgain) { refreshAgain = false; updateAll(); }
         }
+      }
+
+      // ===== Save / copy ====================================================
+      function fileStem() {
+        const snap = latestSnapshot;
+        return "stm_" + DETECTOR + (snap ? "_run" + snap.run + "_subrun" + snap.subrun : "");
+      }
+
+      function savePng(chart, name) {
+        downloadChartPng(chart, fileStem() + "_" + name + ".png");
+      }
+
+      function saveSpectrumCsv(which) {
+        const spectrum = latestSnapshot?.spectrum?.[which];
+        if (!spectrum || !Array.isArray(spectrum.histogram)) return;
+        const w = Number(spectrum.adc_per_bin) || 1;
+        const cal = stmCalibration(spectrum);
+        const model = stmFitModel(spectrum);
+        const rows = spectrum.histogram.map((counts, i) => {
+          const adc = (i + 0.5) * w;
+          return [i, adc, cal ? (cal.a * adc + cal.b).toFixed(3) : "", Number(counts) || 0,
+                  model ? Number(model[i]).toFixed(4) : ""];
+        });
+        downloadCsvRows(fileStem() + "_" + which + "_spectrum.csv",
+                        ["bin", "adc_centre", "energy_keV", "counts", "fit_model"], rows);
+      }
+
+      function saveHistoryCsv() {
+        if (!latestSnapshot || !historyPoints.length) return;
+        if (currentMode === "SOURCE") {
+          const labels = stmLineSet(latestSnapshot).norm.map(l => l.label);
+          const header = ["run", "subrun"];
+          labels.forEach(l => header.push(l + " net", l + " net_error"));
+          const rows = historyPoints.map(p => {
+            const row = [latestSnapshot.run, p.subrun];
+            labels.forEach((_, k) => row.push(p.series?.[k] ?? "", p.errors?.[k] ?? ""));
+            return row;
+          });
+          downloadCsvRows(fileStem() + "_history.csv", header, rows);
+        } else {
+          downloadCsvRows(fileStem() + "_history.csv", ["run", "subrun", "nmu", "nmu_error"],
+                          historyPoints.map(p => [latestSnapshot.run, p.subrun, p.value, p.error]));
+        }
+      }
+
+      // Plain-text summary of the shown snapshot, e.g. for the elog.
+      function summaryText() {
+        const snap = latestSnapshot;
+        const normalization = snap.normalization || {};
+        const lineSet = stmLineSet(snap);
+        const det = DETECTOR === "labr" ? "LaBr" : "HPGe";
+        const ts = Number(snap.timestamp);
+        const out = ["STM " + det + " normalization (" + lineSet.mode + "): run " + snap.run + ", subrun " + snap.subrun +
+                     (Number.isFinite(ts) ? ", written " + new Date(ts * 1000).toLocaleString() : "")];
+        for (const [label, norm] of [["Run (cumulative)", normalization.run], ["Subrun " + snap.subrun, normalization.subrun]]) {
+          if (!norm) continue;
+          if (lineSet.mode === "SOURCE") {
+            out.push(label + ": " + stmLineIntegrals(norm, lineSet).map(x =>
+              x.label + " net " + formatWithError(x.net, x.error, 0)).join("; ") + " [" + (norm.status || "--") + "]");
+          } else {
+            out.push(label + ": Nμ = " + formatWithError(norm.nmu, norm.nmu_error, 4) +
+                     " (" + (norm.nmu_lines_used ?? 0) + " line(s)" + (norm.normalization_valid ? "" : ", not valid") +
+                     ") [" + (norm.status || "--") + "]");
+          }
+        }
+        const lines = Array.isArray(normalization.run?.lines) ? normalization.run.lines : [];
+        for (const line of lines) {
+          out.push("  " + line.name + ": net " + formatWithError(line.net, line.net_error, 0) +
+                   ", " + formatNumber(line.significance, 1) + "σ" + (line.contributes_to_nmu ? "" : " (check)"));
+        }
+        out.push("Calibration: " + (normalization.calibration_status || "--"));
+        return out.join("\n");
+      }
+
+      async function copySummary(event) {
+        if (!latestSnapshot) return;
+        flashButton(event.currentTarget, (await copyText(summaryText())) ? "Copied" : "Copy failed");
       }
 
       function bindSpectrumAxisToggles() {
         for (const prefix of ["run", "subrun"]) {
-          document.getElementById(prefix + "LogY").addEventListener("change", event => {
+          // Same behaviour as the Spectrum page's Toggle Log Scale button
+          document.getElementById(prefix + "LogY").addEventListener("click", () => {
             const chart = prefix === "run" ? runSpectrumChart : subrunSpectrumChart;
-            chart.options.scales.y.type = event.target.checked ? "logarithmic" : "linear";
-            chart.update("none");
+            toggleChartLogY(chart, "norm." + prefix);
           });
         }
       }
@@ -820,10 +1147,23 @@
         if (window.lucide?.createIcons) lucide.createIcons();
         buildCharts();
         bindSpectrumAxisToggles();
-        document.getElementById("runPeakSelect").addEventListener("change", updatePeakCharts);
-        document.getElementById("subrunPeakSelect").addEventListener("change", updatePeakCharts);
-        updateAll();
-        setInterval(updateAll, POLL_MS);
+        // One peak selection for both rows: choosing a line in either selector shows it in both.
+        for (const [id, otherId] of [["runPeakSelect", "subrunPeakSelect"], ["subrunPeakSelect", "runPeakSelect"]]) {
+          document.getElementById(id).addEventListener("change", e => {
+            const other = document.getElementById(otherId);
+            if ([...other.options].some(o => o.value === e.target.value)) other.value = e.target.value;
+            updatePeakCharts();
+          });
+        }
+        document.getElementById("copySummary").addEventListener("click", copySummary);
+        snapshotPicker.init(() => {
+          lastSnapshotKey = null;
+          latestSnapshot = null;
+          updateAll();
+        }).finally(() => {
+          updateAll();
+          startPolling(updateAll, POLL_MS);
+        });
       });
     </script>
 

@@ -1,13 +1,14 @@
 <!DOCTYPE HTML>
 <html lang="en">
   <head>
+    <meta charset="UTF-8">
     <title>STM DQM</title>
 
     <link href="/WebPath/css/fonts.css?family=Comfortaa:400" rel="stylesheet">
     <link href="/WebPath/css/fonts.css?family=Inconsolata:400" rel="stylesheet">
     <link href="../css/stm_main.css" rel="stylesheet">
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../js/stm_dqm.js"></script>
   </head>
 
@@ -99,12 +100,6 @@
     <script>
 
       applyTheme(localStorage.getItem("theme") || "dark");
-
-      //  Restore last page
-      const last = localStorage.getItem("lastPage");
-      if (last && !window.location.pathname.includes("STMMain.html")) {
-          window.location.href = last;
-      }
 
       async function checkDQM(port) {
           try {
@@ -213,33 +208,43 @@
               const run = data.run ?? "N/A";
               const subrun = data.subrun ?? "N/A";
 
-              //  STALE CHECK
-              const now = Date.now() / 1000;
-              const age = now - (data.timestamp ?? 0);
-              const isStale = age > 3;
+              //  STALE CHECK (shared with the DQM pages, stm_dqm.js)
+              const isStale = isSystemStopped(data);
+              const outdated = isDqmOutdated(data);
 
               const time = new Date().toLocaleTimeString();
               const spillEnd = data.spill?.end;
               const spillText = spillEnd ? "ON SPILL" : "OFF SPILL";
 
-              box.classList.remove("ok", "bad");
+              box.classList.remove("ok", "warn", "bad");
 
               if (isStale) {
                   box.classList.add("bad");
 
                   statusText.innerHTML = `
-                Run ${run}.${subrun} | STOPPED
+                Run ${run}.${subrun} | ${escapeHtml(noNewDataText(data))}
             `;
+                  updateTabTitle(data, "stopped");
 
               } else if (hasAlarm) {
                   box.classList.add("bad");
 
                   statusText.innerHTML = `
-                Run ${run}.${subrun} | ${badKeys.map(formatAlarm).join(", ")}
+                Run ${run}.${subrun} | ${outdated ? DQM_OUTDATED_TEXT + " | " : ""}${badKeys.map(formatAlarm).join(", ")}
             `;
+                  updateTabTitle(data, "alarm", badKeys.length);
+
+              } else if (outdated) {
+                  box.classList.add("warn");
+
+                  statusText.innerHTML = `
+                Run ${run}.${subrun} | ${DQM_OUTDATED_TEXT}
+            `;
+                  updateTabTitle(data, "outdated");
 
               } else {
                   box.classList.add("ok");
+                  updateTabTitle(data, "ok");
 
                   statusText.innerHTML = `
                 Run ${run}.${subrun} | OK
@@ -283,7 +288,7 @@
       window.addEventListener("load", () => {
           lucide.createIcons();
           updateAll();
-          setInterval(updateAll, 1000);
+          startPolling(updateAll, 1000);
       });
 
     </script>

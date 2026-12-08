@@ -10,7 +10,7 @@
     <link href="../../css/stm_layout.css" rel="stylesheet">
     <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../../js/stm_dqm.js"></script>
 
     <script>
@@ -60,10 +60,10 @@
 	<div class="sec-label">SPECTRA</div>
 
 	<a href="STMSpectra.html">
-	  <i data-lucide="activity"></i> Spectrum
+	  Spectrum
 	</a>
 	<a href="STMNorm.html">
-	  <i data-lucide="scale"></i> Normalization
+	  Normalization
 	</a>
 
       </div>
@@ -146,7 +146,6 @@
 
     <script>
 
-      localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
       const fmtPct = (v, digits = 2) => (100 * (Number(v) || 0)).toFixed(digits) + " %";
 
@@ -189,10 +188,10 @@
               setCard("eventRate", rate.toFixed(0), worstState(st.flow, st.stale));
               setCardSub("eventRateSub", `nominal ${(1e6 / cfg.eventWindowUs).toFixed(0)} Hz` +
                          (data.stale ? " — EWT not advancing" : ""));
-              setCard("liveFraction", fmtPct(w.live_fraction, 3), st.lost);
-              setCardSub("liveFractionSub", `run: ${fmtPct(1 - (Number(data.run_totals?.lost_fraction) || 0), 3)}`);
+              setCard("liveFraction", fmtPct(w.live_fraction, 2), st.lost);
+              setCardSub("liveFractionSub", `run: ${fmtPct(1 - (Number(data.run_totals?.lost_fraction) || 0), 2)}`);
               setCard("pulseRate", (Number(d.pulse_rate_hz) || 0).toFixed(0), st.pulse);
-              setCardSub("pulseRateSub", `${(Number(d.pulses_per_event) || 0).toFixed(3)} per event window`);
+              setCardSub("pulseRateSub", `${(Number(d.pulses_per_event) || 0).toFixed(2)} per event window`);
 	      const totalEvents = data.total_events ?? 0;
 	      setCard("totalEvents", totalEvents.toLocaleString(), totalEvents > 0 ? "ok" : "warn");
 
@@ -242,7 +241,7 @@
 	  lucide.createIcons();
       });
 
-      setInterval(update, 1000);
+      startPolling(update, 1000);
       update();
 
     </script>

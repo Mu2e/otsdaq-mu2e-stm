@@ -1,3 +1,48 @@
+// ===== Stay on the current page across a refresh =====
+// The STM pages run in an ots desktop window that always opens STMMain.html,
+// so refreshing the browser would land back on the main page. Every page
+// records itself for this browser tab (sessionStorage), and STMMain.html
+// returns to that page when it is (re)opened, unless the user got there from
+// another STM page (Home / back buttons), in which case the main page stays.
+// A new tab or browser session starts on the main page as before.
+const STM_LAST_PAGE_KEY = "stmLastPage";
+
+function isStmPageUrl(url) {
+    try {
+        const u = new URL(url, window.location.href);
+        return u.origin === window.location.origin && /\/STM[A-Za-z]*\.html$/.test(u.pathname);
+    } catch {
+        return false;
+    }
+}
+
+// Record the page as it is now (path + query), e.g. after a page changes its
+// URL parameters with window.history.replaceState.
+function rememberCurrentPage() {
+    try {
+        sessionStorage.setItem(STM_LAST_PAGE_KEY, window.location.pathname + window.location.search);
+    } catch {
+        // storage unavailable
+    }
+}
+
+(function restoreOrRememberPage() {
+    const here = window.location.pathname + window.location.search;
+    let last = null;
+    try {
+        last = sessionStorage.getItem(STM_LAST_PAGE_KEY);
+    } catch {
+        return;  // storage unavailable: just stay where we are
+    }
+
+    const onMain = /\/STMMain\.html$/.test(window.location.pathname);
+    if (onMain && last && last !== here && !isStmPageUrl(document.referrer)) {
+        window.location.replace(last);
+        return;
+    }
+    sessionStorage.setItem(STM_LAST_PAGE_KEY, here);
+})();
+
 // ===== Query param forwarding =====
 document.addEventListener("DQMContentLoaded", () => {
     const params = window.location.search;
@@ -39,11 +84,11 @@ function dqmConfig(data) {
     const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
     return {
         statusInterval: num(c.status_interval_s, 0.5),
-        adcSamplesPerEWT: num(c.adc_samples_per_ewt, 300),
+        adcSamplesPerEWT: num(c.adc_samples_per_ewt, 30000),
         dtcTicksPerEWT: num(c.dtc_ticks_per_ewt, 4000),
         eventWindowUs: num(c.event_window_us, 100),
         dtcTolerance: num(c.dtc_tolerance, 2),
-        adcTolerance: num(c.adc_tolerance, 1),
+        adcTolerance: num(c.adc_tolerance, 15),
         maxLostFraction: num(c.max_lost_fraction, 1e-3),
         maxClockDriftPpm: num(c.max_clock_drift_ppm, 100),
         minPulseRate: num(c.min_pulse_rate_hz, 1),
@@ -102,30 +147,72 @@ function getDataAgeSeconds(data) {
     return Date.now() / 1000 - data.timestamp;
 }
 
-let stoppedSince = null;
+// No new data: the status file's timestamp has not changed for DATA_STALE_SEC
+// seconds, timed on this browser's clock so the clocks of the DQM machine and
+// this computer need not agree. The producer writes every 0.5 s. A file that
+// is already very old when the page opens (DATA_OLD_SEC, by the timestamp) is
+// flagged at once rather than after DATA_STALE_SEC.
+const DATA_STALE_SEC = 15;
+const DATA_OLD_SEC = 300;
+const lastDataChange = {};  // stream key -> { timestamp, seenAt (ms) }
 
-function isSystemStopped(data, timeoutSec = 45, refSec = 60) {
-
-    const age = getDataAgeSeconds(data);
-
-    if (age <= timeoutSec) {
-        stoppedSince = null;
-        return false;
-    }
-
-    if (stoppedSince === null) {
-        stoppedSince = Date.now();
-        return false;
-    }
-
-    const staleFor = (Date.now() - stoppedSince) / 1000;
-
-    return staleFor > refSec;
+function dataStreamKey(data) {
+    return String(data?.detector ?? data?.channel ?? getDetector());
 }
+
+// Seconds since this stream's status file last changed (0 when it just did).
+function secondsSinceNewData(data) {
+    const key = dataStreamKey(data);
+    const ts = data?.timestamp ?? null;
+    const now = Date.now();
+    const rec = lastDataChange[key];
+
+    if (!rec || rec.timestamp !== ts) {
+        const age = ts ? now / 1000 - ts : Infinity;
+        // First sight of an already old file: count it as old from the start.
+        const seenAt = !rec && age > DATA_OLD_SEC ? now - age * 1000 : now;
+        lastDataChange[key] = { timestamp: ts, seenAt };
+        return (now - seenAt) / 1000;
+    }
+    return (now - rec.seenAt) / 1000;
+}
+
+function isSystemStopped(data) {
+    if (!data || !data.timestamp) return true;
+    return secondsSinceNewData(data) > DATA_STALE_SEC;
+}
+
+// "45 s", "12 min", "3 h"
+function formatDuration(sec) {
+    if (!Number.isFinite(sec)) return "a long time";
+    if (sec < 120) return `${Math.round(sec)} s`;
+    if (sec < 7200) return `${Math.round(sec / 60)} min`;
+    return `${Math.round(sec / 3600)} h`;
+}
+
+function noNewDataText(data) {
+    const last = data?.timestamp
+        ? ` | last data ${new Date(data.timestamp * 1000).toLocaleTimeString()}`
+        : "";
+    return `NO NEW DATA for ${formatDuration(secondsSinceNewData(data))}${last}`;
+}
+
+// ===== DQM output format =====
+// Status JSON layout these pages are written for; must match
+// kStatusSchemaVersion in OTSDQM/STMDQMJsonProducer_module.cc. Older producer
+// output has no schema_version (= 1).
+const STM_DQM_SCHEMA_VERSION = 2;
+
+function isDqmOutdated(data) {
+    return !!data && (Number(data.schema_version) || 1) < STM_DQM_SCHEMA_VERSION;
+}
+
+const DQM_OUTDATED_TEXT = "DQM OUT OF DATE: some values are missing, ask an expert to rebuild/restart the STM DQM";
 
 function getSystemState(data) {
     if (!data) return "unknown";
     if (isSystemStopped(data)) return "stopped";
+    if (isDqmOutdated(data)) return "outdated";
     if (getActiveAlarms(data).length > 0) return "alarm";
     return "ok";
 }
@@ -368,6 +455,308 @@ async function getLatestNormalizationSnapshot(detector = getDetector()) {
     const update = await fetchNormalizationSnapshot(normalizationCache.key, detector);
     if (update) normalizationCache = update;
     return normalizationCache.snapshot;
+}
+
+// ===== Earlier snapshots (run / subrun pickers) =====
+// STMSpectrumProducer also writes, next to latest.json:
+//   normalization/<detector>/index.json                 {runs:[{run, subruns:[...]}]}, newest run first
+//   normalization/<detector>/run_<R>/history.jsonl      one line per subrun: subrun, timestamp,
+//                                                       mode, run nmu/nmu_error, lines (net counts,
+//                                                       found, shift_keV, shift_tolerance_keV)
+// and STMDQMJsonProducer writes trends/stm_trend_<detector>.json (Trends page).
+// Older producers write neither: the pages then offer only the latest
+// snapshot and build the history while open, as before.
+function snapshotFile(run, subrun) {
+    return `run_${run}/subrun_${String(subrun).padStart(4, "0")}.json`;
+}
+
+async function fetchSnapshotIndex(detector = getDetector()) {
+    try {
+        const index = await fetchJSONNoCache(getNormalizationDir(detector) + "index.json");
+        if (!Array.isArray(index?.runs)) return null;
+        return index.runs
+            .map(r => ({ run: Number(r.run), subruns: (r.subruns || []).map(Number).filter(Number.isFinite) }))
+            .filter(r => Number.isFinite(r.run) && r.subruns.length > 0);
+    } catch {
+        return null;
+    }
+}
+
+async function fetchSnapshot(run, subrun, detector = getDetector()) {
+    const file = snapshotFile(run, subrun);
+    const snapshot = await fetchJSONNoCache(getNormalizationDir(detector) + file);
+    if (!snapshot || typeof snapshot !== "object" || !snapshot.spectrum || !snapshot.normalization) {
+        throw new Error(`snapshot ${file} is missing spectrum/normalization`);
+    }
+    return snapshot;
+}
+
+// Entries of run_<R>/history.jsonl, one per subrun (the last line wins when a
+// subrun was written twice), ascending; null when the file does not exist.
+async function fetchRunHistory(run, detector = getDetector()) {
+    const url = getNormalizationDir(detector) + `run_${run}/history.jsonl`;
+    const res = await fetch(url + "?_=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) return null;
+    const bySubrun = new Map();
+    for (const line of (await res.text()).split("\n")) {
+        if (!line.trim()) continue;
+        try {
+            const entry = JSON.parse(line);
+            if (Number.isFinite(Number(entry.subrun))) bySubrun.set(Number(entry.subrun), entry);
+        } catch {
+            // a partly written last line: skip it
+        }
+    }
+    return [...bySubrun.values()].sort((a, b) => a.subrun - b.subrun);
+}
+
+// Run / subrun picker shared by the Spectrum and Normalization pages.
+// Markup: <select id="pickRun">, <select id="pickSubrun">, <button id="pickLatest">.
+// The choice is kept in the page address (?run=R&subrun=S) so a link opens the
+// same snapshot; no parameters = follow the latest snapshot live.
+const snapshotPicker = {
+    index: null,
+    run: null,        // null = live (latest)
+    subrun: null,
+    onChange: null,
+
+    isLive() { return this.run === null; },
+
+    async init(onChange) {
+        this.onChange = onChange;
+        const params = new URLSearchParams(window.location.search);
+        const run = Number(params.get("run")), subrun = Number(params.get("subrun"));
+        if (params.get("run") !== null && Number.isFinite(run)) {
+            this.run = run;
+            this.subrun = params.get("subrun") !== null && Number.isFinite(subrun) ? subrun : null;
+        }
+        document.getElementById("pickRun").addEventListener("change", e => {
+            const v = e.target.value;
+            if (v === "") { this.select(null, null); return; }
+            const entry = this.index?.find(r => r.run === Number(v));
+            this.select(Number(v), entry ? entry.subruns[entry.subruns.length - 1] : null);
+        });
+        document.getElementById("pickSubrun").addEventListener("change", e => {
+            if (this.run !== null) this.select(this.run, Number(e.target.value));
+        });
+        document.getElementById("pickLatest").addEventListener("click", () => this.select(null, null));
+        await this.refreshIndex();
+    },
+
+    async refreshIndex() {
+        const index = await fetchSnapshotIndex();
+        if (index) this.index = index;
+        // A run from the URL without a subrun: take its last subrun.
+        if (this.run !== null && this.subrun === null) {
+            const entry = this.index?.find(r => r.run === this.run);
+            if (entry) this.subrun = entry.subruns[entry.subruns.length - 1];
+        }
+        this.render();
+    },
+
+    select(run, subrun) {
+        this.run = run;
+        this.subrun = run === null ? null : subrun;
+        const params = new URLSearchParams();
+        if (this.run !== null) {
+            params.set("run", this.run);
+            if (this.subrun !== null) params.set("subrun", this.subrun);
+        }
+        const qs = params.toString();
+        window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
+        rememberCurrentPage();
+        this.render();
+        if (this.onChange) this.onChange();
+    },
+
+    render() {
+        const runSel = document.getElementById("pickRun");
+        const subSel = document.getElementById("pickSubrun");
+        const runs = this.index || [];
+
+        const runOptions = [`<option value="">Latest (live)</option>`]
+            .concat(runs.map(r => `<option value="${r.run}">${r.run}</option>`));
+        if (this.run !== null && !runs.some(r => r.run === this.run)) {
+            runOptions.push(`<option value="${this.run}">${this.run}</option>`);
+        }
+        const runKey = runOptions.join("");
+        if (runSel.dataset.key !== runKey) { runSel.innerHTML = runKey; runSel.dataset.key = runKey; }
+        runSel.value = this.run === null ? "" : String(this.run);
+
+        const entry = runs.find(r => r.run === this.run);
+        const subruns = entry ? [...entry.subruns].reverse() : (this.subrun !== null ? [this.subrun] : []);
+        const subKey = subruns.map(s => `<option value="${s}">${s}</option>`).join("");
+        if (subSel.dataset.key !== subKey) { subSel.innerHTML = subKey; subSel.dataset.key = subKey; }
+        subSel.disabled = this.run === null;
+        if (this.subrun !== null) subSel.value = String(this.subrun);
+
+        document.getElementById("pickLatest").disabled = this.run === null;
+    }
+};
+
+// ===== Remembered page settings (this browser) =====
+function getStmSetting(key, fallback) {
+    try {
+        const v = localStorage.getItem("stm." + key);
+        return v === null ? fallback : JSON.parse(v);
+    } catch {
+        return fallback;
+    }
+}
+
+function setStmSetting(key, value) {
+    try { localStorage.setItem("stm." + key, JSON.stringify(value)); } catch { /* storage unavailable */ }
+}
+
+// Log/linear y axis of a chart, remembered under `key`; returns the new state.
+function setChartLogY(chart, key, log) {
+    chart.options.scales.y.type = log ? "logarithmic" : "linear";
+    chart.update("none");
+    setStmSetting("log." + key, log);
+    return log;
+}
+
+function toggleChartLogY(chart, key) {
+    return setChartLogY(chart, key, chart.options.scales.y.type !== "logarithmic");
+}
+
+// ===== Zoom and pan (chartjs-plugin-zoom) =====
+// Drag to zoom the x axis, Shift+drag to pan, Ctrl+wheel to zoom, double-click
+// to reset. Plain wheel scrolling keeps scrolling the page.
+const STM_ZOOM_HINT = "Drag to zoom · Shift+drag to pan · Ctrl+wheel to zoom · double-click to reset";
+
+function stmZoomOptions() {
+    return {
+        limits: { x: { min: "original", max: "original" } },
+        pan: { enabled: true, mode: "x", modifierKey: "shift" },
+        zoom: {
+            mode: "x",
+            drag: { enabled: true, backgroundColor: "rgba(0,229,255,0.15)", borderColor: "#00e5ff", borderWidth: 1 },
+            wheel: { enabled: true, modifierKey: "ctrl" },
+            pinch: { enabled: true }
+        }
+    };
+}
+
+function enableChartZoom(chart) {
+    if (!window.ChartZoom && !Chart.registry?.plugins?.get?.("zoom")) return;
+    chart.options.plugins.zoom = stmZoomOptions();
+    chart.canvas.addEventListener("dblclick", () => chart.resetZoom?.());
+    chart.update("none");
+}
+
+// Set the x range for new data, unless the user has zoomed or panned.
+function setChartXRange(chart, min, max) {
+    const zoom = chart.options.plugins?.zoom;
+    if (zoom?.limits) zoom.limits.x = { min, max };
+    if (chart.isZoomedOrPanned?.()) return;
+    chart.options.scales.x.min = min;
+    chart.options.scales.x.max = max;
+}
+
+// ===== Save / copy =====
+function downloadBlob(filename, blob) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function csvCellValue(v) {
+    const s = String(v ?? "");
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function downloadCsvRows(filename, header, rows) {
+    const csv = [header, ...rows].map(r => r.map(csvCellValue).join(",")).join("\n") + "\n";
+    downloadBlob(filename, new Blob([csv], { type: "text/csv" }));
+}
+
+// PNG of a chart, or several charts stacked top to bottom, on the page's card
+// background (the canvases themselves are transparent).
+function downloadChartPng(charts, filename) {
+    const list = (Array.isArray(charts) ? charts : [charts]).filter(Boolean);
+    if (!list.length) return;
+    const out = document.createElement("canvas");
+    out.width = Math.max(...list.map(c => c.canvas.width));
+    out.height = list.reduce((h, c) => h + c.canvas.height, 0);
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = getComputedStyle(list[0].canvas.closest(".card") || document.body).backgroundColor || "#1c1c1c";
+    ctx.fillRect(0, 0, out.width, out.height);
+    let y = 0;
+    for (const c of list) { ctx.drawImage(c.canvas, 0, y); y += c.canvas.height; }
+    out.toBlob(blob => blob && downloadBlob(filename, blob), "image/png");
+}
+
+// Copy text; works on plain http too (the clipboard API needs https or localhost).
+async function copyText(text) {
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch {
+        // fall back below
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position:fixed; top:-1000px; opacity:0;";
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    area.remove();
+    return ok;
+}
+
+// Briefly show the result on the button that was pressed.
+function flashButton(button, text) {
+    if (!button) return;
+    const original = button.dataset.label || button.textContent;
+    button.dataset.label = original;
+    button.textContent = text;
+    setTimeout(() => { button.textContent = original; }, 1500);
+}
+
+// ===== Old snapshot while the DQM is taking data =====
+// The spectrum snapshots are written once per completed subrun. If the newest
+// one is much older than the usual spacing between subruns while the live DQM
+// status is still updating, the spectrum producer has probably stopped.
+const SNAPSHOT_STALE_MIN_FLOOR = 10;   // never warn before this many minutes
+const SNAPSHOT_STALE_DEFAULT_MIN = 30; // when the subrun spacing is unknown
+
+// Typical minutes between subruns from history timestamps (median of the last 10 gaps).
+function typicalSubrunMinutes(entries) {
+    const ts = (entries || []).map(e => Number(e.timestamp)).filter(Number.isFinite).slice(-11);
+    const gaps = [];
+    for (let i = 1; i < ts.length; i++) if (ts[i] > ts[i - 1]) gaps.push((ts[i] - ts[i - 1]) / 60);
+    if (gaps.length < 2) return null;
+    gaps.sort((a, b) => a - b);
+    return gaps[Math.floor(gaps.length / 2)];
+}
+
+// Warning text, or "" when all is well (or nothing to compare with).
+function snapshotStaleWarning(snapshot, liveData, historyEntries) {
+    if (!snapshot || !liveData || isSystemStopped(liveData)) return "";
+    const ts = Number(snapshot.timestamp);
+    if (!Number.isFinite(ts)) return "";
+    const ageMin = (Date.now() / 1000 - ts) / 60;
+    const typical = typicalSubrunMinutes(historyEntries);
+    const limit = typical ? Math.max(SNAPSHOT_STALE_MIN_FLOOR, 3 * typical) : SNAPSHOT_STALE_DEFAULT_MIN;
+    if (ageMin <= limit) return "";
+    return `No new spectrum snapshot for ${formatDuration(ageMin * 60)} while the DQM is taking data ` +
+           `(subruns usually ${typical ? "every ~" + formatDuration(typical * 60) : "complete sooner"}). ` +
+           `The spectrum producer may have stopped.`;
+}
+
+function showSnapshotWarning(text) {
+    const el = document.getElementById("snapshotWarning");
+    if (!el) return;
+    el.textContent = text;
+    el.style.display = text ? "" : "none";
 }
 
 // erf, Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7): enough for display.
@@ -759,21 +1148,8 @@ function updateBanner(data) {
     if (!banner) return;
 
     const stopped = isSystemStopped(data);
-
-    if (stopped) {
-        banner.classList.remove("ok", "bad");
-        banner.classList.add("warn");
-
-        banner.innerHTML = `
-            DATA STOPPED | Last update ${Math.floor(getDataAgeSeconds(data))}s ago
-        `;
-
-        stopAlarm();
-        lucide.createIcons();
-        return;
-    }
-
     const badKeys = getActiveAlarms(data);
+    const outdatedText = isDqmOutdated(data) ? `${DQM_OUTDATED_TEXT} | ` : "";
     const hasAlarm = badKeys.length > 0;
     // The producer still writes while the same header repeats; say so.
     const staleText = data.stale ? "DATA STALLED (EWT not advancing) | " : "";
@@ -790,24 +1166,48 @@ function updateBanner(data) {
 
     const time = new Date().toLocaleTimeString();
 
-    banner.classList.remove("ok", "bad");
+    if (stopped) {
+        // Same information as usual, from the last data received, with the
+        // warning in front. The alarms are the last known ones, so no sound.
+        banner.classList.remove("ok", "bad");
+        banner.classList.add("warn");
+
+        const lastAlarms = hasAlarm
+            ? ` | last alarms: ${badKeys.map(formatAlarm).join(", ")}`
+            : "";
+        banner.innerHTML = `
+            ${escapeHtml(noNewDataText(data))} |
+            Run ${run}.${subrun} | <span class="${spillClass}">${spillText}</span>
+            ${outdatedText ? `| ${outdatedText.replace(/ \| $/, "")}` : ""}${lastAlarms}
+            <span class="time">(${time})</span>
+        `;
+        updateTabTitle(data, "stopped");
+
+        stopAlarm();
+        lucide.createIcons();
+        return;
+    }
+
+    banner.classList.remove("ok", "warn", "bad");
 
     if (hasAlarm || data.stale) {
         banner.classList.add("bad");
 
         banner.innerHTML = `
-            Run ${run}.${subrun} | <span class="${spillClass}">${spillText}</span> | ${staleText}${badKeys.map(formatAlarm).join(" | ")}
+            Run ${run}.${subrun} | <span class="${spillClass}">${spillText}</span> | ${outdatedText}${staleText}${badKeys.map(formatAlarm).join(" | ")}
             <span class="time">(${time})</span>
         `;
+        updateTabTitle(data, "alarm", badKeys.length);
 
         playAlarm();
     } else {
-        banner.classList.add("ok");
+        banner.classList.add(outdatedText ? "warn" : "ok");
 
         banner.innerHTML = `
-            Run ${run}.${subrun} | <span class="${spillClass}">${spillText}</span> | System OK
+            Run ${run}.${subrun} | <span class="${spillClass}">${spillText}</span> | ${outdatedText || "System OK"}
             <span class="time">(${time})</span>
         `;
+        updateTabTitle(data, outdatedText ? "outdated" : "ok");
 
         stopAlarm();
     }
@@ -839,3 +1239,84 @@ window.addEventListener("load", () => {
 
     lucide.createIcons();
 });
+
+// ===== Browser tab title =====
+// Prefix the tab title with the state, e.g. "⚠ 2 alarms – STM DQM - HPGe
+// Overview", so a problem shows even when the window is in the background.
+// Inside the ots desktop the browser tab shows the desktop's title, so the
+// prefix is put there as well (one entry per detector, e.g. "HPGe: ⚠ 2 alarms").
+const STM_BASE_TITLE = document.title;
+const tabTitleStates = {};  // stream key -> label
+
+function tabTitleLabel(state, alarmCount = 0) {
+    switch (state) {
+        case "stopped":  return "⏸ No data";
+        case "outdated": return "⚠ DQM out of date";
+        case "alarm":    return `⚠ ${alarmCount} alarm${alarmCount === 1 ? "" : "s"}`;
+        default:         return "";
+    }
+}
+
+function detectorLabel(key) {
+    const k = String(key).toLowerCase();
+    if (k === "hpge" || k === "0") return "HPGe";
+    if (k === "labr" || k === "1") return "LaBr";
+    return k;
+}
+
+function updateTabTitle(data, state, alarmCount = 0) {
+    const key = dataStreamKey(data);
+    tabTitleStates[key] = tabTitleLabel(state, alarmCount);
+
+    const keys = Object.keys(tabTitleStates).filter(k => tabTitleStates[k]);
+    let prefix = "";
+    if (keys.length === 1 && Object.keys(tabTitleStates).length === 1) {
+        prefix = tabTitleStates[keys[0]];
+    } else if (keys.length) {
+        prefix = keys.map(k => `${detectorLabel(k)}: ${tabTitleStates[k]}`).join(" | ");
+    }
+    document.title = prefix ? `${prefix} – ${STM_BASE_TITLE}` : STM_BASE_TITLE;
+
+    // Same-origin ots desktop around this page: show the state in its title too.
+    try {
+        const top = window.top;
+        if (!top || top === window) return;
+        if (top.__stmBaseTitle === undefined) top.__stmBaseTitle = top.document.title;
+        top.__stmTitleStates = top.__stmTitleStates || {};
+        top.__stmTitleStates[detectorLabel(key)] = tabTitleStates[key];
+        const parts = Object.entries(top.__stmTitleStates)
+            .filter(([, label]) => label)
+            .map(([det, label]) => `${det}: ${label}`);
+        top.document.title = parts.length
+            ? `${parts.join(" | ")} – ${top.__stmBaseTitle}`
+            : top.__stmBaseTitle;
+    } catch {
+        // desktop on another origin: only this page's own title is set
+    }
+}
+
+// ===== Polling =====
+// Run fn every ms while the page is visible. While the browser tab is hidden it
+// runs every hiddenMs instead (slower, but alarms still sound), and once more
+// as soon as the tab is shown again. Pages that build their history from the
+// polls (Trends) keep their normal rate with setInterval.
+const HIDDEN_POLL_MS = 5000;
+
+function startPolling(fn, ms, hiddenMs = HIDDEN_POLL_MS) {
+    let lastRun = Date.now();
+    const tick = Math.min(ms, 1000);
+
+    setInterval(() => {
+        const period = document.hidden ? Math.max(ms, hiddenMs) : ms;
+        if (Date.now() - lastRun + tick / 2 < period) return;
+        lastRun = Date.now();
+        fn();
+    }, Math.min(ms, tick));
+
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            lastRun = Date.now();
+            fn();
+        }
+    });
+}

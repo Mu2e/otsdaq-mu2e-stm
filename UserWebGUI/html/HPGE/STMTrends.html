@@ -10,9 +10,9 @@
   <link href="../../css/stm_layout.css" rel="stylesheet">
   <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@1.4.0"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="../../js/lib/chart-4.6.3.umd.min.js"></script>
+  <script src="../../js/lib/chartjs-plugin-annotation-1.4.0.min.js"></script>
+  <script src="../../js/lib/lucide-1.88.0.min.js"></script>
   <script src="../../js/stm_dqm.js"></script>
 
   <script>
@@ -23,6 +23,25 @@
     }
   })();
 </script>
+
+  <style>
+    /* Trends layout: sections of 2 or 3 equal cards, fixed-height charts */
+    .trend-meta { display:flex; flex-wrap:wrap; gap:6px 24px; font-size:12px; opacity:0.7; margin-bottom:6px; }
+    .trend-section { margin-top:18px; }
+    .trend-sec-title { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:0.06em;
+                       opacity:0.75; margin:0 0 8px; }
+    .trend-sec-sub { text-transform:none; letter-spacing:0; font-weight:400; opacity:0.8; margin-left:8px; }
+    .trend-row { display:grid; gap:15px; }
+    .trend-row.cols-2 { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+    .trend-row.cols-3 { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+    .trend-row .card { min-width:0; }
+    .trend-chart { position:relative; height:230px; }
+    .trend-now { font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .trend-now.warn { color:#ffcc00; }
+    .trend-now.bad { color:#ff5252; }
+    @media (max-width: 1100px) { .trend-row.cols-3 { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 800px) { .trend-row.cols-2, .trend-row.cols-3 { grid-template-columns:minmax(0, 1fr); } }
+  </style>
 
 </head>
 
@@ -63,10 +82,10 @@
     <div class="sec-label">SPECTRA</div>
 
     <a href="STMSpectra.html">
-      <i data-lucide="activity"></i> Spectrum
+      Spectrum
     </a>
     <a href="STMNorm.html">
-      <i data-lucide="scale"></i> Normalization
+      Normalization
     </a>
 
   </div>
@@ -75,83 +94,92 @@
 <div class="main">
 
   <h1>Trends</h1>
-
-  <div id="lastUpdate" style="opacity:0.6; font-size:12px; margin-bottom:15px;">
-    Updating...
+  <div class="trend-meta">
+    <span id="lastUpdate">Updating...</span>
+    <span id="trendInfo"></span>
   </div>
 
-  <div style="opacity:0.6; font-size:12px; margin-bottom:10px;">
-    One point per status interval written by the producer.
+  <div class="trend-section">
+    <h2 class="trend-sec-title">Data flow</h2>
+    <div class="trend-row cols-2">
+      <div class="card">
+        <div class="card-head"><h3>Event rate (Hz)</h3><span class="trend-now" id="eventNow">--</span></div>
+        <div class="trend-chart"><canvas id="eventChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Pulse rate (Hz)</h3><span class="trend-now" id="pulseNow">--</span></div>
+        <div class="trend-chart"><canvas id="pulseChart"></canvas></div>
+      </div>
+    </div>
   </div>
 
-  <div class="grid">
-
-    <div class="card">
-      <h3 id="eventTitle">Event Rate (Hz)</h3>
-      <canvas id="eventChart"></canvas>
+  <div class="trend-section">
+    <h2 class="trend-sec-title">Timing integrity</h2>
+    <div class="trend-row cols-3">
+      <div class="card">
+        <div class="card-head"><h3>Lost event windows (%)</h3><span class="trend-now" id="lostNow">--</span></div>
+        <div class="trend-chart"><canvas id="lostChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Clock mismatches</h3><span class="trend-now" id="clockNow">--</span></div>
+        <div class="trend-chart"><canvas id="clockChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>ADC/DTC clock drift (ppm)</h3><span class="trend-now" id="driftNow">--</span></div>
+        <div class="trend-chart"><canvas id="driftChart"></canvas></div>
+      </div>
     </div>
+  </div>
 
-    <div class="card">
-      <h3 id="lostTitle">Missing Event Windows</h3>
-      <canvas id="lostChart"></canvas>
+  <div class="trend-section">
+    <h2 class="trend-sec-title">Spectrum lines <span class="trend-sec-sub">one point per completed subrun</span></h2>
+    <div class="trend-row cols-2">
+      <div class="card">
+        <div class="card-head"><h3>Line centroid shift (keV)</h3><span class="trend-now" id="calNow">--</span></div>
+        <div class="trend-chart"><canvas id="calChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3 id="peakTitle">Run <span class="stm-nsym">N<sub>μ</sub></span> (cumulative)</h3><span class="trend-now" id="peakNow">--</span></div>
+        <div class="trend-chart"><canvas id="peakChart"></canvas></div>
+      </div>
     </div>
-
-    <div class="card">
-      <h3 id="clockTitle">Clock Mismatches: DTC / ADC</h3>
-      <canvas id="clockChart"></canvas>
-    </div>
-
-    <div class="card">
-      <h3 id="driftTitle">ADC/DTC Clock Drift (ppm)</h3>
-      <canvas id="driftChart"></canvas>
-    </div>
-
-    <div class="card">
-      <h3 id="pulseTitle">Pulse Rate (Hz)</h3>
-      <canvas id="pulseChart"></canvas>
-    </div>
-
-    <div class="card">
-      <h3 id="calTitle">Line Centroid Shift (keV): 347 / 1809</h3>
-      <canvas id="calChart"></canvas>
-    </div>
-
-    <div class="card">
-      <h3>Run <span class="stm-nsym">N<sub>μ</sub></span> (cumulative)</h3>
-      <canvas id="peakChart"></canvas>
-    </div>
-
   </div>
 
 </div>
 
 <script>
 
-localStorage.setItem("lastPage", window.location.pathname + window.location.search);
+//  Data sources
+//   - trends/stm_trend_<det>.json (STMDQMJsonProducer): one point per trend bin
+//     (default 10 s) for the run, kept by the producer, so a refresh keeps it.
+//   - normalization/<det>/run_<R>/history.jsonl (STMSpectrumProducer): one entry
+//     per completed subrun (line shifts, N_mu / line integrals).
+//   - stm_<det>.json: live status every interval, for the banner, the colours
+//     and the "now" values. Producers without a trend file: the flow/timing
+//     plots fall back to points collected from the status while the page is open.
+const STATUS_POLL_MS = 1000;
+const TREND_POLL_MS = 5000;
+const FALLBACK_MAX_POINTS = 240;
 
-//  Config
-const MAX_POINTS = 120;
-const UPDATE_INTERVAL_MS = 1000;
+let trend = null;               // last trend file of the current run (or null)
+let trendMissing = false;       // producer writes no trend file: use the fallback
+let fallback = emptyFallback();
+let history = [];               // history.jsonl entries of the current run
+let historyKey = null;          // "run/subrun" of the newest snapshot read
+let beam = null;                // getBeamHealth of the newest snapshot
+let currentRun = null;
+let lastTrendPoll = 0;
 
-//  Buffers: one entry per new status timestamp
-const SERIES = ["event", "lost", "dtc", "adc", "drift", "pulse", "calNorm1", "calNorm2", "nmu", "int1", "int2"];
-let labels = [];
-let buf = Object.fromEntries(SERIES.map(k => [k, []]));
-let lastTimestamp = null;
-
-function handleRunReset(run) {
-    if (checkRunChange(run)) {
-        labels = [];
-        buf = Object.fromEntries(SERIES.map(k => [k, []]));
-        lastTimestamp = null;
-    }
+function emptyFallback() {
+    return { timestamp: [], event_rate_hz: [], pulse_rate_hz: [], lost_fraction: [],
+             dtc_mismatches: [], adc_mismatches: [], clock_drift_ppm: [] };
 }
 
 //  Theme
 function getThemeColors() {
     const isLight = document.documentElement.classList.contains("light");
     return {
-        grid: isLight ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.25)",
+        grid: isLight ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.15)",
         text: isLight ? "#222" : "#ddd",
         ok:  isLight ? "#065f46" : "#00ffaa",
         warn: "#ffcc00",
@@ -165,141 +193,260 @@ function stateToColor(state, theme) {
     return theme.ok;
 }
 
-//  Chart builder
-function makeChart(ctx, names = [null]) {
+//  Charts: x is time (HH:MM labels) or subrun; few points get markers.
+function makeChart(canvasId, names = [null], xTitle = "") {
     const theme = getThemeColors();
-    return new Chart(ctx, {
-        type: 'line',
+    return new Chart(document.getElementById(canvasId), {
+        type: "line",
         data: {
             labels: [],
             datasets: names.map((name, k) => ({
-                label: name ?? "", data: [], borderWidth: 2.5, tension: 0.2, pointRadius: 0,
+                label: name ?? "", data: [], borderWidth: 2, tension: 0.15, spanGaps: false,
+                pointRadius: c => (c.dataset.data.length < 25 ? 3 : 0),
                 borderDash: k ? [6, 3] : []
             }))
         },
         options: {
             responsive: true,
+            maintainAspectRatio: false,
             animation: false,
+            interaction: { mode: "index", intersect: false },
             scales: {
-                x: { display: false, grid: { color: theme.grid } },
+                x: { grid: { color: theme.grid },
+                     ticks: { color: theme.text, maxTicksLimit: 5, maxRotation: 0, autoSkip: true },
+                     title: { display: !!xTitle, text: xTitle, color: theme.text } },
                 y: { beginAtZero: false, grid: { color: theme.grid }, ticks: { color: theme.text } }
             },
-            plugins: { legend: { display: names.length > 1, labels: { color: theme.text } } }
+            plugins: { legend: { display: names.length > 1, labels: { color: theme.text, boxWidth: 18 } } }
         }
     });
 }
 
-const eventChart = makeChart(document.getElementById('eventChart'));
-const lostChart  = makeChart(document.getElementById('lostChart'));
-const clockChart = makeChart(document.getElementById('clockChart'), ["DTC", "ADC"]);
-const driftChart = makeChart(document.getElementById('driftChart'));
-const pulseChart = makeChart(document.getElementById('pulseChart'));
-const calChart   = makeChart(document.getElementById('calChart'), ["347 keV", "1809 keV"]);
-// Two series: BEAM uses the first (N_mu); SOURCE plots the integral counts of both lines.
-const peakChart  = makeChart(document.getElementById('peakChart'), ["", ""]);
+const eventChart = makeChart("eventChart");
+const pulseChart = makeChart("pulseChart");
+const lostChart  = makeChart("lostChart");
+const clockChart = makeChart("clockChart", ["DTC", "ADC"]);
+const driftChart = makeChart("driftChart");
+const calChart   = makeChart("calChart", ["347 keV", "1809 keV"], "subrun");
+// BEAM: first series N_mu; SOURCE: the integral counts of both lines.
+const peakChart  = makeChart("peakChart", ["", ""], "subrun");
 peakChart.options.scales.y.ticks.callback = v => Number(v).toExponential(2);
 lostChart.options.scales.y.beginAtZero = true;
 clockChart.options.scales.y.beginAtZero = true;
 
-window.charts = [eventChart, lostChart, clockChart, driftChart, pulseChart, calChart, peakChart];
+window.charts = [eventChart, pulseChart, lostChart, clockChart, driftChart, calChart, peakChart];
 
-function updateChart(chart, series, color) {
+function setSeries(chart, labels, series, color) {
     chart.data.labels = labels;
     series.forEach((values, k) => {
         chart.data.datasets[k].data = values;
         chart.data.datasets[k].borderColor = color;
+        chart.data.datasets[k].backgroundColor = color;
     });
     chart.update();
 }
 
-//  Titles: span covered by the buffer
-function updatePlotTitles(interval) {
-    const seconds = Math.round(MAX_POINTS * interval);
-    const label = seconds >= 60 ? `(last ${(seconds / 60).toFixed(1)} min)` : `(last ${seconds}s)`;
-    document.getElementById("eventTitle").textContent = `Event Rate (Hz) ${label}`;
-    document.getElementById("lostTitle").textContent  = `Missing Event Windows ${label}`;
-    document.getElementById("clockTitle").textContent = `Clock Mismatches: DTC / ADC ${label}`;
-    document.getElementById("driftTitle").textContent = `ADC/DTC Clock Drift (ppm) ${label}`;
-    document.getElementById("pulseTitle").textContent = `Pulse Rate (Hz) ${label}`;
+function setNow(id, text, state) {
+    const el = document.getElementById(id);
+    el.textContent = text;
+    el.className = "trend-now " + (state || "");
 }
 
-//  Update
+// digits significant figures; exponent form outside 1e-3..1e6, no trailing zeros
+function fmtNum(v, digits = 3) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return "--";
+    const x = Number(v), a = Math.abs(x);
+    if (a !== 0 && (a >= 1e6 || a < 1e-3)) {
+        const [mant, exp] = x.toExponential(digits - 1).split("e");
+        return mant.replace(/\.?0+$/, "") + "e" + Number(exp);
+    }
+    return Number(x.toPrecision(digits)).toLocaleString(undefined, { maximumFractionDigits: 6 });
+}
+// 24 h clock; seconds only while the plot spans less than 15 minutes
+function timeLabels(timestamps) {
+    const span = timestamps.length > 1 ? timestamps[timestamps.length - 1] - timestamps[0] : 0;
+    const opts = span < 900 ? { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }
+                            : { hour: "2-digit", minute: "2-digit", hour12: false };
+    return timestamps.map(t => new Date(t * 1000).toLocaleTimeString([], opts));
+}
+
+//  Trend file (flow / timing)
+function trendUrl(detector = getDetector()) {
+    return getBasePath() + `json/trends/stm_trend_${detector}.json`;
+}
+
+async function pollTrend(run) {
+    try {
+        const t = await fetchJSONNoCache(trendUrl());
+        trendMissing = false;
+        // A file from the previous run stays until the first bin of this one closes.
+        trend = Number(t?.run) === Number(run) && Array.isArray(t.timestamp) ? t : null;
+    } catch {
+        trendMissing = true;
+        trend = null;
+    }
+}
+
+function addFallbackPoint(data) {
+    const f = fallback, t = data.timing || {};
+    const ts = Number(data.timestamp);
+    if (f.timestamp.length && f.timestamp[f.timestamp.length - 1] === ts) return;
+    f.timestamp.push(ts);
+    f.event_rate_hz.push(Number(data.window?.event_rate_hz) || 0);
+    f.pulse_rate_hz.push(Number(data.detector?.pulse_rate_hz) || 0);
+    f.lost_fraction.push(Number(data.window?.lost_fraction) || 0);
+    f.dtc_mismatches.push(t.dtc_mismatches ?? 0);
+    f.adc_mismatches.push(t.adc_mismatches ?? 0);
+    f.clock_drift_ppm.push((t.clean_steps ?? 0) > 0 ? Number(t.clock_drift_ppm) || 0 : null);
+    if (f.timestamp.length > FALLBACK_MAX_POINTS)
+        for (const k of Object.keys(f)) f[k].shift();
+}
+
+function drawFlowAndTiming(data, st, cfg) {
+    const theme = getThemeColors();
+    const src = trend ?? fallback;
+    const labels = timeLabels(src.timestamp ?? []);
+    const col = k => (src[k] ?? []).map(v => (v === null ? null : Number(v)));
+
+    setSeries(eventChart, labels, [col("event_rate_hz")], stateToColor(worstState(st.flow, st.stale), theme));
+    setSeries(pulseChart, labels, [col("pulse_rate_hz")], stateToColor(st.pulse, theme));
+    setSeries(lostChart, labels, [col("lost_fraction").map(v => v === null ? null : 100 * v)], stateToColor(st.lost, theme));
+    setSeries(clockChart, labels, [col("dtc_mismatches"), col("adc_mismatches")],
+              stateToColor(worstState(st.dtc, st.adc), theme));
+    setSeries(driftChart, labels, [col("clock_drift_ppm")], stateToColor(st.drift, theme));
+
+    // "now": the latest status interval
+    const w = data.window || {}, t = data.timing || {}, d = data.detector || {};
+    setNow("eventNow", fmtNum(w.event_rate_hz, 4) + " Hz", worstState(st.flow, st.stale));
+    setNow("pulseNow", fmtNum(d.pulse_rate_hz, 4) + " Hz", st.pulse);
+    setNow("lostNow", fmtNum(100 * (Number(w.lost_fraction) || 0), 2) + " %", st.lost);
+    setNow("clockNow", `DTC ${t.dtc_mismatches ?? 0} · ADC ${t.adc_mismatches ?? 0}`, worstState(st.dtc, st.adc));
+    setNow("driftNow", (t.clean_steps ?? 0) > 0 ? fmtNum(t.clock_drift_ppm, 3) + " ppm" : "--", st.drift);
+
+    const info = document.getElementById("trendInfo");
+    if (trend) {
+        const n = trend.timestamp.length;
+        const span = n * Number(trend.trend_interval_s || 0);
+        info.textContent = `${fmtNum(trend.trend_interval_s, 3)} s per point · ` +
+            (span >= 3600 ? `${(span / 3600).toFixed(1)} h` : `${Math.round(span / 60)} min`) +
+            ` shown (${n} points)`;
+    } else if (trendMissing) {
+        info.textContent = `no trend file from the producer: points collected while this page is open (${fmtNum(cfg.statusInterval, 2)} s each)`;
+    } else {
+        info.textContent = "waiting for the first trend point of this run";
+    }
+}
+
+//  Spectrum lines (history.jsonl)
+async function pollHistory(run) {
+    let snapshot = null;
+    try {
+        snapshot = await getLatestNormalizationSnapshot();
+    } catch (err) {
+        console.warn("Trends: normalization snapshot unavailable:", err);
+    }
+    if (!snapshot || Number(snapshot.run) !== Number(run)) {
+        beam = null;
+        history = [];
+        historyKey = null;
+        return;
+    }
+    beam = getBeamHealth(snapshot);
+    const key = snapshot.run + "/" + snapshot.subrun;
+    if (key === historyKey) return;
+    historyKey = key;
+    history = (await fetchRunHistory(snapshot.run)) ?? [];
+}
+
+function shiftState(shift, tolerance) {
+    if (shift === null || !Number.isFinite(tolerance)) return "warn";
+    const size = Math.abs(shift);
+    return size > tolerance ? "bad"
+         : size > DQM_THRESHOLDS.beam.shift_warn_fraction * tolerance ? "warn" : "ok";
+}
+
+function drawSpectrumLines() {
+    const theme = getThemeColors();
+    if (!beam) {
+        setSeries(calChart, [], [[], []], theme.warn);
+        setSeries(peakChart, [], [[], []], theme.warn);
+        setNow("calNow", "no snapshot yet", "warn");
+        setNow("peakNow", "--", "warn");
+        return;
+    }
+    stmApplyModeLabels(beam.mode);
+    const source = beam.mode === "SOURCE";
+    const [l1, l2] = beam.normLabels;
+    const norm = history.length ? history : [];
+    const labels = norm.map(e => e.subrun);
+    const lineOf = (e, label) => (e.lines || []).filter(l => l.contributes_to_nmu)[label === l1 ? 0 : 1];
+    const shifts = label => norm.map(e => {
+        const v = Number(lineOf(e, label)?.shift_keV);
+        return lineOf(e, label)?.shift_keV === null || !Number.isFinite(v) ? null : v;
+    });
+
+    // Colour and "now" from the newest entry; older producers write no shifts,
+    // then the latest snapshot gives them.
+    const last = norm[norm.length - 1];
+    const states = [l1, l2].map((label, k) => {
+        const line = last ? lineOf(last, label) : null;
+        if (line && "shift_keV" in line)
+            return { v: line.shift_keV, s: shiftState(line.shift_keV, Number(line.shift_tolerance_keV)) };
+        const b = k ? beam.shiftNorm2 : beam.shiftNorm1;
+        return { v: b.value, s: b.state };
+    });
+    calChart.data.datasets[0].label = l1 ?? "";
+    calChart.data.datasets[1].label = l2 ?? "";
+    setSeries(calChart, labels, [shifts(l1), shifts(l2)], stateToColor(worstState(states[0].s, states[1].s), theme));
+    const keV = v => (v === null || v === undefined || !Number.isFinite(Number(v))) ? "--" : Number(v).toFixed(2);
+    setNow("calNow", `${l1 ?? "--"} ${keV(states[0].v)} · ${l2 ?? "--"} ${keV(states[1].v)}`,
+           worstState(states[0].s, states[1].s));
+
+    peakChart.options.plugins.legend.display = source;
+    peakChart.data.datasets[0].label = source ? (l1 ?? "") : "";
+    peakChart.data.datasets[1].label = source ? (l2 ?? "") : "";
+    const nets = label => norm.map(e => { const v = Number(lineOf(e, label)?.net); return Number.isFinite(v) ? v : null; });
+    const nmu = norm.map(e => { const v = Number(e.nmu); return Number.isFinite(v) && v > 0 ? v : null; });
+    setSeries(peakChart, labels, source ? [nets(l1), nets(l2)] : [nmu, []], stateToColor(beam.nmuState ?? "warn", theme));
+    if (source) {
+        const [i1, i2] = beam.integrals;
+        setNow("peakNow", `${fmtNum(i1?.net, 4)} · ${fmtNum(i2?.net, 4)}`, beam.nmuState);
+    } else {
+        setNow("peakNow", beam.nmu !== null ? `${fmtNum(beam.nmu, 4)} ± ${fmtNum(beam.nmuError, 2)}` : (beam.nmuStatus ?? "--"),
+               beam.nmuState);
+    }
+}
+
+//  Update loop
 async function update() {
     try {
         const data = await fetchSTM();
-        handleRunReset(data.run);
-
+        if (checkRunChange(data.run) || data.run !== currentRun) {
+            currentRun = data.run;
+            trend = null;
+            fallback = emptyFallback();
+            history = [];
+            historyKey = null;
+            lastTrendPoll = 0;
+        }
         const st = dqmStates(data);
         const cfg = dqmConfig(data);
-        updatePlotTitles(cfg.statusInterval);
 
-        // Beam health from the latest completed-subrun snapshot; a missing
-        // snapshot must not stop the timing plots.
-        let beam = null;
-        try {
-            beam = getBeamHealth(await getLatestNormalizationSnapshot());
-        } catch (err) {
-            console.warn("Trends: normalization snapshot unavailable:", err);
+        if (Date.now() - lastTrendPoll >= TREND_POLL_MS) {
+            lastTrendPoll = Date.now();
+            await Promise.all([pollTrend(data.run), pollHistory(data.run)]);
         }
+        if (trendMissing) addFallbackPoint(data);
 
-        // Append only when the producer wrote a new interval
-        if (data.timestamp !== lastTimestamp) {
-            lastTimestamp = data.timestamp;
-            const t = data.timing || {};
-            labels.push(new Date(data.timestamp * 1000).toLocaleTimeString());
-            buf.event.push(Number(data.window?.event_rate_hz) || 0);
-            buf.lost.push(t.ewt_missing ?? 0);
-            buf.dtc.push(t.dtc_mismatches ?? 0);
-            buf.adc.push(t.adc_mismatches ?? 0);
-            buf.drift.push((t.clean_steps ?? 0) > 0 ? Number(t.clock_drift_ppm) || 0 : null);
-            buf.pulse.push(Number(data.detector?.pulse_rate_hz) || 0);
-            buf.calNorm1.push(beam?.shiftNorm1.value ?? null);
-            buf.calNorm2.push(beam?.shiftNorm2.value ?? null);
-            buf.nmu.push(beam?.nmu ?? null);
-            buf.int1.push(beam?.integrals?.[0]?.net ?? null);
-            buf.int2.push(beam?.integrals?.[1]?.net ?? null);
-
-            if (labels.length > MAX_POINTS) {
-                labels.shift();
-                for (const k of SERIES) buf[k].shift();
-            }
-        }
-
-        const theme = getThemeColors();
-        updateChart(eventChart, [buf.event], stateToColor(worstState(st.flow, st.stale), theme));
-        updateChart(lostChart, [buf.lost], stateToColor(st.lost, theme));
-        updateChart(clockChart, [buf.dtc, buf.adc], stateToColor(worstState(st.dtc, st.adc), theme));
-        updateChart(driftChart, [buf.drift], stateToColor(st.drift, theme));
-        updateChart(pulseChart, [buf.pulse], stateToColor(st.pulse, theme));
-
-        //  Line stability: shift colour = worse of the two normalization lines (347/1809 keV
-        //  in BEAM, 662/344 keV in SOURCE); N_mu colour from run status
-        const shiftState = beam ? worstState(beam.shiftNorm1.state, beam.shiftNorm2.state) : "warn";
-        if (beam) {
-            stmApplyModeLabels(beam.mode);
-            const [l1, l2] = beam.normLabels;
-            document.getElementById("calTitle").textContent =
-                `Line Centroid Shift (keV): ${l1 ?? "--"} / ${l2 ?? "--"}`;
-            calChart.data.datasets[0].label = l1 ?? "";
-            calChart.data.datasets[1].label = l2 ?? "";
-        }
-        updateChart(calChart, [buf.calNorm1, buf.calNorm2], stateToColor(shiftState, theme));
-        const source = beam?.mode === "SOURCE";
-        peakChart.options.plugins.legend.display = source;
-        peakChart.data.datasets[0].label = source ? (beam.integrals[0]?.label ?? "") : "";
-        peakChart.data.datasets[1].label = source ? (beam.integrals[1]?.label ?? "") : "";
-        updateChart(peakChart, source ? [buf.int1, buf.int2] : [buf.nmu, []],
-                    stateToColor(beam?.nmuState ?? "warn", theme));
-
+        drawFlowAndTiming(data, st, cfg);
+        drawSpectrumLines();
         updateBanner(data);
 
         document.getElementById("lastUpdate").textContent =
-          `Run ${data.run} | Subrun ${data.subrun} | ` +
-          new Date(data.timestamp * 1000).toLocaleTimeString();
+          `Run ${data.run} · subrun ${data.subrun} · status ${new Date(data.timestamp * 1000).toLocaleTimeString()}`;
 
     } catch (err) {
         console.error(err);
-
         const banner = document.getElementById("banner");
         banner.classList.remove("ok");
         banner.classList.add("bad");
@@ -312,7 +459,7 @@ window.addEventListener("load", () => {
     updateThemeUI();
 });
 
-setInterval(update, UPDATE_INTERVAL_MS);
+setInterval(update, STATUS_POLL_MS);
 update();
 
 </script>

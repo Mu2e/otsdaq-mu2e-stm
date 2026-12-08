@@ -10,7 +10,7 @@
   <link href="../../css/stm_layout.css" rel="stylesheet">
   <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="../../js/lib/lucide-1.88.0.min.js"></script>
   <script src="../../js/stm_dqm.js"></script>
 
 <script>
@@ -62,10 +62,10 @@
     <div class="sec-label">SPECTRA</div>
 
     <a href="STMSpectra.html">
-      <i data-lucide="activity"></i> Spectrum
+      Spectrum
     </a>
     <a href="STMNorm.html">
-      <i data-lucide="scale"></i> Normalization
+      Normalization
     </a>
 
   </div>
@@ -103,7 +103,6 @@
 
 <script>
 
-localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
 async function update() {
     try {
@@ -132,7 +131,7 @@ async function update() {
 
         setCard("activity", (Number(d.pulse_rate_hz) || 0).toFixed(0) + " Hz", st.pulse);
         setCardSub("activitySub", `pulse rate; ZS ${(100 * (Number(d.zs_occupancy) || 0)).toFixed(2)} % of samples, ` +
-                   `${(Number(d.zs_regions_per_event) || 0).toFixed(3)} regions/window`);
+                   `${(Number(d.zs_regions_per_event) || 0).toFixed(2)} regions/window`);
 
         const overall = worstState(flowState, st.header, st.flags, st.rawLength, st.pulse);
         setCard("overall", overall === "ok" ? "OK" : overall === "warn" ? "DEGRADED" : "BAD", overall);
@@ -159,7 +158,7 @@ window.addEventListener("load", () => {
     lucide.createIcons();
 });
 
-setInterval(update, 1000);
+startPolling(update, 1000);
 update();
 
 </script>

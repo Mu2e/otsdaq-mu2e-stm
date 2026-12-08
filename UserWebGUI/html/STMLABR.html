@@ -1,13 +1,14 @@
 <!DOCTYPE HTML>
 <html lang="en">
   <head>
+    <meta charset="UTF-8">
     <title>STM DQM - LaBr</title>
 
     <link href="/WebPath/css/fonts.css?family=Comfortaa:400" rel="stylesheet">
     <link href="/WebPath/css/fonts.css?family=Inconsolata:400" rel="stylesheet">
     <link href="../css/stm_main.css" rel="stylesheet">
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../js/stm_dqm.js"></script>
 
     <script>
@@ -85,7 +86,10 @@
       <div class="section-label">SPECTRA</div>
       <div class="menu">
         <a class="btn" href="LABR/STMSpectra.html">
-          <i data-lucide="activity"></i> Spectrum
+          Spectrum
+        </a>
+        <a class="btn" href="LABR/STMNorm.html">
+          Normalization
         </a>
       </div>
 
@@ -115,8 +119,8 @@
 
               const hasAlarm = badKeys.length > 0;
 
-              const now = Date.now() / 1000;
-              const stale = !data.timestamp || (now - data.timestamp > 3);
+              const stale = isSystemStopped(data);
+              const outdated = isDqmOutdated(data);
 
               const time = new Date().toLocaleTimeString();
               const run = data.run ?? "N/A";
@@ -129,20 +133,32 @@
                   statusBox.classList.add("warn");
 
                   statusBox.innerHTML = `
-                      <span>Run ${run}.${subrun} | DATA STOPPED</span>
+                      <span>Run ${run}.${subrun} | ${escapeHtml(noNewDataText(data))}</span>
                       <span class="time">(${spill} | ${time})</span>
                   `;
+                  updateTabTitle(data, "stopped");
 
               } else if (hasAlarm) {
                   statusBox.classList.add("bad");
 
                   statusBox.innerHTML = `
-                      <span>Run ${run}.${subrun} | ${badKeys.map(formatAlarm).join(", ")}</span>
+                      <span>Run ${run}.${subrun} | ${outdated ? DQM_OUTDATED_TEXT + " | " : ""}${badKeys.map(formatAlarm).join(", ")}</span>
                       <span class="time">(${spill} | ${time})</span>
                   `;
+                  updateTabTitle(data, "alarm", badKeys.length);
+
+              } else if (outdated) {
+                  statusBox.classList.add("warn");
+
+                  statusBox.innerHTML = `
+                      <span>Run ${run}.${subrun} | ${DQM_OUTDATED_TEXT}</span>
+                      <span class="time">(${spill} | ${time})</span>
+                  `;
+                  updateTabTitle(data, "outdated");
 
               } else {
                   statusBox.classList.add("ok");
+                  updateTabTitle(data, "ok");
 
                   statusBox.innerHTML = `
                       <span>Run ${run}.${subrun} | OK</span>
@@ -203,7 +219,7 @@
           updateStatus();
           updateDQM();
 
-          setInterval(() => {
+          startPolling(() => {
               updateStatus();
               updateDQM();
           }, 1000);

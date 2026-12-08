@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 #include <system_error>
 
@@ -58,6 +59,12 @@ constexpr int kEndOfSubRunFragmentID = 4;
 // Max alarm entries kept in memory if the log cannot be written.
 constexpr size_t kMaxBufferedAlarms = 1000;
 
+// Version of the status JSON layout. The web pages compare it with the version
+// they were written for and warn when the producer is older. Increase it
+// whenever fields the pages read are added, renamed or removed, and update
+// STM_DQM_SCHEMA_VERSION in UserWebGUI/js/stm_dqm.js to match.
+constexpr int kStatusSchemaVersion = 2;
+
 // Data is stale after this many identical EWTs in a row, or this long without a new EWT.
 constexpr int    kStaleRepeats = 100;
 constexpr double kStaleSeconds = 5.0;
@@ -74,6 +81,29 @@ std::string detectorName(int ch)
 	if(ch == 1)
 		return "labr";
 	return "unknown";
+}
+
+// Name of RAW header word i as the producer reads it, for the debug dump.
+const char* rawHeaderWordName(size_t i, bool legacy)
+{
+	static const char* const kNames[] = {"ANCHOR_START", "EWT_0",      "EWT_1",      "EWT_2",
+	                                     "ADCclk_0",     "ADCclk_1",   "ADCclk_2",   "ADCclk_3",
+	                                     "Ch_DTCclk_0",  "DTCclk_1",   "DTCclk_2",   "DTCclk_3",
+	                                     "EM_0",         "EM_1",       "EM_2_DRTDC", "FLAGS",
+	                                     "RAW_LEN",      "ZS_REGIONS", "ZS_LEN",     "PH_NUM",
+	                                     "ANCHOR_END"};
+	if(legacy)
+	{
+		if(i == stm::RawHeaderLegacy::PRESCALE)
+			return "PRESCALE";
+		if(i == stm::RawHeaderLegacy::DATA_FLAGS)
+			return "DATA_FLAGS";
+		if(i == stm::RawHeaderLegacy::ANCHOR_END)
+			return "ANCHOR_END";
+		if(i == stm::RawHeader::ANCHOR_END)
+			return "(unused)";
+	}
+	return i < sizeof(kNames) / sizeof(kNames[0]) ? kNames[i] : "?";
 }
 
 // JSON has no inf/NaN literals: write non-finite values as 0.
@@ -115,9 +145,43 @@ bool writeFileAtomically(std::string const& path, std::string const& content)
 	return true;
 }
 
-// Path to read json from
-std::string STMDQMJsonProducer::makeJsonPath(int ch) const
-{ return cfg_.jsonBasePath() + "stm_" + detectorName(ch) + ".json"; }
+// Write <logDir>/stm_alarm_runs_<detector>.json: every run with an alarm log for
+// this detector, newest first, so the Alarms page can offer the recent runs
+// (the web server cannot list the directory).
+void writeAlarmRunIndex(std::filesystem::path const& logDir, std::string const& detector)
+{
+	const std::string prefix = "stm_alarm_log_" + detector + "_run_";
+	const std::string suffix = ".json";
+
+	std::vector<long long> runs;
+	std::error_code        ec;
+	for(auto const& file : std::filesystem::directory_iterator(logDir, ec))
+	{
+		const std::string name = file.path().filename().string();
+		if(name.size() <= prefix.size() + suffix.size() || name.rfind(prefix, 0) != 0 ||
+		   name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+			continue;
+		const std::string number =
+		    name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+		if(number.empty() ||
+		   number.find_first_not_of("0123456789") != std::string::npos)
+			continue;
+		runs.push_back(std::stoll(number));
+	}
+	if(ec)
+		return;
+
+	std::sort(runs.begin(), runs.end(), std::greater<long long>());
+	runs.erase(std::unique(runs.begin(), runs.end()), runs.end());
+
+	std::ostringstream out;
+	out << "{\"detector\":\"" << detector << "\",\"runs\":[";
+	for(size_t i = 0; i < runs.size(); ++i)
+		out << (i ? "," : "") << runs[i];
+	out << "]}\n";
+	writeFileAtomically((logDir / ("stm_alarm_runs_" + detector + ".json")).string(),
+	                    out.str());
+}
 
 // Split a JSON array of objects (the alarm log) back into its top-level entries.
 std::vector<std::string> readLogEntries(std::string const& path)
@@ -204,6 +268,7 @@ STMDQMJsonProducer::STMDQMJsonProducer(Parameters const& p)
     : art::EDAnalyzer(p), cfg_(p())
 {
 	requirePositive("statusInterval", cfg_.statusInterval());
+	requirePositive("trendInterval", cfg_.trendInterval());
 	requirePositive("adcSampleRate", cfg_.adcSampleRate());
 	requirePositive("adcSamplesPerEWT", cfg_.adcSamplesPerEWT());
 	requirePositive("dtcTicksPerEWT", cfg_.dtcTicksPerEWT());
@@ -222,6 +287,10 @@ STMDQMJsonProducer::STMDQMJsonProducer(Parameters const& p)
 std::string STMDQMJsonProducer::makeJsonPath(int ch) const
 { return cfg_.jsonBasePath() + "stm_" + detectorName(ch) + ".json"; }
 
+// Path of the trend history json
+std::string STMDQMJsonProducer::makeTrendPath(int ch) const
+{ return cfg_.jsonBasePath() + "trends/stm_trend_" + detectorName(ch) + ".json"; }
+
 // Path of the per-run alarm log
 std::string STMDQMJsonProducer::makeLogPath(int ch, int run) const
 {
@@ -229,10 +298,9 @@ std::string STMDQMJsonProducer::makeLogPath(int ch, int run) const
 	       std::to_string(run) + ".json";
 }
 
-STMDQMJsonProducer::Metrics STMDQMJsonProducer::computeMetrics(ChannelState const& s,
-                                                               double seconds) const
+STMDQMJsonProducer::Metrics STMDQMJsonProducer::computeMetrics(Counters const& c,
+                                                               double          seconds) const
 {
-	const Counters& c       = s.window;
 	const double    samples = cfg_.adcSamplesPerEWT();
 	const double    events  = static_cast<double>(c.events);
 	Metrics         m;
@@ -308,6 +376,7 @@ void STMDQMJsonProducer::writeStatusJson(int                 ch,
 	std::ostringstream out;
 	out << std::setprecision(10);
 	out << "{\n";
+	out << "\"schema_version\":" << kStatusSchemaVersion << ",\n";
 	out << "\"channel\":" << ch << ",\n";
 	out << "\"detector\":\"" << detectorName(ch) << "\",\n";
 	out << "\"run\":" << run << ",\n";
@@ -415,7 +484,10 @@ void STMDQMJsonProducer::flushAlarmLog(int ch, ChannelState& s) const
 	log << "]\n";
 
 	if(writeFileAtomically(logPath, log.str()))
+	{
 		s.alarmBuffer.clear();
+		writeAlarmRunIndex(std::filesystem::path(logPath).parent_path(), detectorName(ch));
+	}
 	else if(s.alarmBuffer.size() > kMaxBufferedAlarms)
 		s.alarmBuffer.erase(
 		    s.alarmBuffer.begin(),
@@ -428,7 +500,7 @@ void STMDQMJsonProducer::closeInterval(
     int ch, ChannelState& s, int run, int subrun, bool onSpill, TimePoint now)
 {
 	const double  seconds = std::chrono::duration<double>(now - s.lastWrite).count();
-	const Metrics m       = computeMetrics(s, seconds);
+	const Metrics m       = computeMetrics(s.window, seconds);
 	const auto    alarms  = evaluateAlarms(s.window, m);
 
 	if(alarms != s.alarms)
@@ -472,10 +544,127 @@ void STMDQMJsonProducer::closeInterval(
 	s.run.add(s.window);
 	writeStatusJson(ch, s, m, run, subrun, onSpill, std::time(nullptr));
 	flushAlarmLog(ch, s);  // rewrites the log only when there are new entries
+	addTrendInterval(ch, s, run, subrun, seconds);
 
 	s.window    = Counters{};
 	s.firstEWT  = s.lastEWT;
 	s.lastWrite = now;
+}
+
+// Debug dump of one RAW header: the header words, the fields decoded from them
+// and the checks the producer applies. The sample data is not printed.
+void STMDQMJsonProducer::dumpRawHeader(int                     ch,
+                                       int                     index,
+                                       art::Event const&       event,
+                                       artdaq::Fragment const& container,
+                                       size_t                  block,
+                                       artdaq::Fragment const& inner,
+                                       ChannelState const&     s) const
+{
+	mu2e::STMFragment stm(inner);
+	const size_t      dataWords   = stm.dataWords();
+	const size_t      headerWords = stm.headerWords();
+	const bool        legacy      = stm.isLegacyHeader();
+	const int16_t*    d           = stm.dataBegin();
+
+	std::ostringstream o;
+	o << "\n===== STMDQMJsonProducer: RAW header " << index << " of "
+	  << cfg_.debugRawHeaders() << " for " << detectorName(ch) << " =====\n";
+	o << "event      run " << event.run() << " subrun " << event.subRun() << " event "
+	  << event.event() << "\n";
+	o << "container  fragmentID " << container.fragmentID() << " seqID "
+	  << container.sequenceID() << " type " << int(container.type()) << " block "
+	  << block << "\n";
+	o << "fragment   fragmentID (dataset) " << inner.fragmentID() << " seqID "
+	  << inner.sequenceID() << " type " << int(inner.type()) << " timestamp "
+	  << inner.timestamp() << " dataSizeBytes " << inner.dataSizeBytes() << "\n";
+	o << "header     " << (legacy ? "LEGACY 22-word" : "21-word") << ", version "
+	  << stm.headerVersion() << ", " << headerWords << " words expected, " << dataWords
+	  << " data words in fragment\n";
+
+	if(dataWords < headerWords)
+	{
+		o << "ERROR      fragment shorter than the header: nothing decoded\n";
+		std::cout << o.str() << std::flush;
+		return;
+	}
+
+	o << "  word  hex     dec     field\n";
+	for(size_t w = 0; w < headerWords; ++w)
+	{
+		const uint16_t v = static_cast<uint16_t>(d[w]);
+		o << "  " << std::setw(4) << w << "  0x" << std::hex << std::setw(4)
+		  << std::setfill('0') << v << std::dec << std::setfill(' ') << "  "
+		  << std::setw(6) << v << "  " << rawHeaderWordName(w, legacy) << "\n";
+	}
+
+	const bool     anchors = stm.hasValidAnchors();
+	const uint64_t ewt     = stm.eventWindowTag();
+	const uint64_t dtc     = stm.dtcClock();
+	const uint64_t adc     = stm.adcClock();
+	const uint16_t rawLen  = stm.rawLength();
+	const int64_t  samples = cfg_.adcSamplesPerEWT();
+
+	o << "decoded\n";
+	o << "  anchors valid   " << jsonBool(anchors) << "\n";
+	o << "  channel         " << stm.channel() << "\n";
+	o << "  EWT             " << ewt << "\n";
+	o << "  DTC clock       " << dtc << "\n";
+	o << "  ADC clock       " << adc << "\n";
+	o << "  spill / subrun  " << jsonBool(stm.spillFlag()) << " / "
+	  << jsonBool(stm.subrunFlag()) << "\n";
+	o << "  badData         " << jsonBool(stm.badData()) << "\n";
+	o << "  missing         " << jsonBool(stm.missing()) << "\n";
+	o << "  raw prescaled   " << jsonBool(stm.rawPrescaled());
+	if(legacy)
+		o << " (value " << int(stm.rawPrescaleValue()) << ")";
+	o << "\n  zs prescaled    " << jsonBool(stm.zsPrescaled());
+	if(legacy)
+		o << " (value " << int(stm.zsPrescaleValue()) << ")";
+	o << "\n  raw length      " << rawLen << "\n";
+	o << "  zs regions      " << stm.zsRegions() << "\n";
+	o << "  zs length       " << stm.zsLength() << "\n";
+	o << "  pulses (PH)     " << stm.phCount() << "\n";
+
+	o << "checks\n";
+	if(!anchors)
+		o << "  ANCHORS BAD: counted as a header error, nothing else is read\n";
+	o << "  raw length      "
+	  << ((rawLen == 0 || rawLen == samples) ? "OK" : "MISMATCH") << " (expect 0 or "
+	  << samples << ")\n";
+	const size_t available = dataWords - headerWords;
+	o << "  sample words    " << available << " after the header"
+	  << (rawLen != 0 && available < rawLen ? "  ** fewer than raw length **" : "")
+	  << "\n";
+
+	if(s.initialized && anchors)
+	{
+		const int64_t dEWT = static_cast<int64_t>(ewt - s.prevEWT);
+		const int64_t dDTC = static_cast<int64_t>(dtc - s.prevDTC);
+		const int64_t dADC = static_cast<int64_t>(adc - s.prevADC);
+		const int64_t expDTC =
+		    std::llround(static_cast<double>(dEWT) * cfg_.dtcTicksPerEWT());
+		const int64_t expADC = dEWT * samples;
+		o << "  vs previous     dEWT " << dEWT << (dEWT == 1 ? " (OK)" : " (not 1)")
+		  << "\n";
+		o << "                  dDTC " << dDTC << " expect " << expDTC << " +- "
+		  << cfg_.dtcTolerance()
+		  << (std::abs(dDTC - expDTC) <= cfg_.dtcTolerance() ? " (OK)" : " (MISMATCH)")
+		  << "\n";
+		o << "                  dADC " << dADC << " expect " << expADC << " +- "
+		  << cfg_.adcTolerance()
+		  << (std::abs(dADC - expADC) <= cfg_.adcTolerance() ? " (OK)" : " (MISMATCH)")
+		  << "\n";
+		if(dDTC != 0)
+			o << "                  dADC/dDTC " << static_cast<double>(dADC) / dDTC
+			  << " expect " << static_cast<double>(samples) / cfg_.dtcTicksPerEWT()
+			  << "\n";
+	}
+	else
+		o << "  vs previous     (no previous valid header for this detector)\n";
+
+	o << "==========================================================\n";
+	std::cout << o.str() << std::flush;
 }
 
 // Analyze
@@ -533,6 +722,12 @@ void STMDQMJsonProducer::analyze(art::Event const& event)
 				s.lastWrite    = now;
 				s.lastDataTime = now;
 			}
+
+			// Debug: header of the first debugRawHeaders RAW fragments per detector,
+			// printed before this header updates the previous-header state.
+			int& dumped = rawHeadersDumped_[ch];
+			if(dumped < cfg_.debugRawHeaders())
+				dumpRawHeader(ch, ++dumped, event, frag, i, *inner, s);
 
 			Counters& w = s.window;
 
@@ -651,6 +846,76 @@ void STMDQMJsonProducer::analyze(art::Event const& event)
 				closeInterval(ch, s, run, subrun, s.prevSpill, now);
 		}
 	}
+}
+
+// Add a closed status interval to the current trend bin; when the bin spans
+// trendInterval, turn it into a trend point and rewrite the trend file. The
+// metrics are recomputed from the summed counters (not averaged), so rates and
+// fractions are exact over the bin. The history restarts with each run.
+void STMDQMJsonProducer::addTrendInterval(
+    int ch, ChannelState& s, int run, int subrun, double seconds) const
+{
+	s.trendBin.add(s.window);
+	s.trendSeconds += seconds;
+	if(s.trendSeconds < cfg_.trendInterval())
+		return;
+
+	const Metrics m = computeMetrics(s.trendBin, s.trendSeconds);
+	TrendPoint    p;
+	p.timestamp     = std::time(nullptr);
+	p.subrun        = subrun;
+	p.eventRate     = m.eventRate;
+	p.lostFraction  = m.lostFraction;
+	p.pulseRate     = m.pulseRate;
+	p.ewtMissing    = s.trendBin.ewtMissing;
+	p.dtcMismatches = s.trendBin.dtcMismatches;
+	p.adcMismatches = s.trendBin.adcMismatches;
+	// computeMetrics leaves the drift at 0 without enough clean steps: plot a gap
+	p.driftValid    = s.trendBin.cleanSteps >= kMinDriftSteps && s.trendBin.sumDDTC > 0.0;
+	p.clockDriftPpm = m.clockDriftPpm;
+
+	s.trend.push_back(p);
+	while(s.trend.size() > std::max<size_t>(1, cfg_.trendPoints()))
+		s.trend.pop_front();
+	s.trendBin     = Counters{};
+	s.trendSeconds = 0.0;
+	writeTrendJson(ch, s, run);
+}
+
+// trends/stm_trend_<detector>.json: one array per quantity (column layout keeps
+// the file small), oldest point first. drift is null where it was not measured.
+void STMDQMJsonProducer::writeTrendJson(int ch, ChannelState const& s, int run) const
+{
+	std::ostringstream out;
+	out << std::setprecision(8);
+	out << "{\"schema_version\":1,\"detector\":\"" << detectorName(ch) << "\",\"run\":" << run
+	    << ",\"trend_interval_s\":" << cfg_.trendInterval()
+	    << ",\"max_points\":" << cfg_.trendPoints();
+	auto column = [&](const char* name, auto value) {
+		out << ",\n\"" << name << "\":[";
+		for(size_t i = 0; i < s.trend.size(); ++i)
+		{
+			out << (i ? "," : "");
+			value(s.trend[i]);
+		}
+		out << "]";
+	};
+	column("timestamp", [&](TrendPoint const& p) { out << p.timestamp; });
+	column("subrun", [&](TrendPoint const& p) { out << p.subrun; });
+	column("event_rate_hz", [&](TrendPoint const& p) { out << Num{p.eventRate}; });
+	column("lost_fraction", [&](TrendPoint const& p) { out << Num{p.lostFraction}; });
+	column("ewt_missing", [&](TrendPoint const& p) { out << p.ewtMissing; });
+	column("dtc_mismatches", [&](TrendPoint const& p) { out << p.dtcMismatches; });
+	column("adc_mismatches", [&](TrendPoint const& p) { out << p.adcMismatches; });
+	column("clock_drift_ppm", [&](TrendPoint const& p) {
+		if(p.driftValid)
+			out << Num{p.clockDriftPpm};
+		else
+			out << "null";
+	});
+	column("pulse_rate_hz", [&](TrendPoint const& p) { out << Num{p.pulseRate}; });
+	out << "\n}\n";
+	writeFileAtomically(makeTrendPath(ch), out.str());
 }
 
 // Do not lose alarms raised after the last status write.

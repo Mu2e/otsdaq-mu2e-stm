@@ -12,7 +12,9 @@
 #include <limits>
 #include <numeric>
 #include <sstream>
+#include <string>
 #include <utility>
+#include <vector>
 #include "STMSpectrumProducer.hh"
 #include "art/Framework/Core/ModuleMacros.h"
 #include "art/Framework/Principal/Event.h"
@@ -358,6 +360,92 @@ void requireInRange(const char* name, double value, double lo, double hi)
 		    << ", " << hi << "]\n";
 	}
 }
+
+// Digits-only name part, e.g. "1000" from "run_1000" with prefix "run_"; -1 if
+// the name does not match <prefix><digits><suffix>.
+long long numberedName(const std::string& name, const std::string& prefix, const std::string& suffix)
+{
+	if(name.size() <= prefix.size() + suffix.size() || name.rfind(prefix, 0) != 0 ||
+	   name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+		return -1;
+	const std::string digits =
+	    name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+	if(digits.empty() || digits.size() > 18 ||
+	   digits.find_first_not_of("0123456789") != std::string::npos)
+		return -1;
+	return std::stoll(digits);
+}
+
+// Write <detectorDirectory>/index.json: the runs with snapshots (newest first,
+// at most kMaxIndexedRuns) and each run's completed subruns (ascending), so the
+// Spectrum and Normalization pages can offer earlier runs and subruns (the web
+// server cannot list directories).
+//   {"runs":[{"run":1001,"subruns":[1,2,3]},{"run":1000,"subruns":[1,2]}]}
+constexpr size_t kMaxIndexedRuns = 100;
+
+void writeSnapshotIndex(const std::filesystem::path& detectorDirectory)
+{
+	std::error_code                                         ec;
+	std::vector<std::pair<long long, std::filesystem::path>> runDirs;
+	for(const auto& entry : std::filesystem::directory_iterator(detectorDirectory, ec))
+	{
+		if(!entry.is_directory(ec))
+			continue;
+		const long long run = numberedName(entry.path().filename().string(), "run_", "");
+		if(run >= 0)
+			runDirs.emplace_back(run, entry.path());
+	}
+	if(ec)
+		return;
+
+	std::sort(runDirs.begin(), runDirs.end(),
+	          [](const auto& a, const auto& b) { return a.first > b.first; });
+	if(runDirs.size() > kMaxIndexedRuns)
+		runDirs.resize(kMaxIndexedRuns);
+
+	std::ostringstream out;
+	out << "{\"runs\":[";
+	bool firstRun = true;
+	for(const auto& [run, dir] : runDirs)
+	{
+		std::vector<long long> subruns;
+		std::error_code        subEc;
+		for(const auto& file : std::filesystem::directory_iterator(dir, subEc))
+		{
+			const long long subrun =
+			    numberedName(file.path().filename().string(), "subrun_", ".json");
+			if(subrun >= 0)
+				subruns.push_back(subrun);
+		}
+		if(subEc || subruns.empty())
+			continue;
+		std::sort(subruns.begin(), subruns.end());
+
+		out << (firstRun ? "" : ",") << "{\"run\":" << run << ",\"subruns\":[";
+		for(size_t i = 0; i < subruns.size(); ++i)
+			out << (i ? "," : "") << subruns[i];
+		out << "]}";
+		firstRun = false;
+	}
+	out << "]}\n";
+
+	const std::filesystem::path indexPath = detectorDirectory / "index.json";
+	const std::filesystem::path indexTmp  = indexPath.string() + ".tmp";
+	{
+		std::ofstream file(indexTmp.string(), std::ios::out | std::ios::trunc);
+		if(!file)
+			return;
+		file << out.str();
+		file.close();
+		if(!file)
+		{
+			std::remove(indexTmp.string().c_str());
+			return;
+		}
+	}
+	if(std::rename(indexTmp.string().c_str(), indexPath.string().c_str()) != 0)
+		std::remove(indexTmp.string().c_str());
+}
 }  // namespace
 
 // C'tor
@@ -370,11 +458,14 @@ STMSpectrumProducer::STMSpectrumProducer(Parameters const& p)
 	switch(mode_)
 	{
 	case LineMode::BEAM:
-		lines_             = kBeamLines;
-		normYield_[0]      = cfg_.yield347();
-		normEfficiency_[0] = cfg_.efficiency347();
-		normYield_[1]      = cfg_.yield1809();
-		normEfficiency_[1] = cfg_.efficiency1809();
+		lines_               = kBeamLines;
+		normYield_[0]        = cfg_.yield347();
+		normEfficiency_[0]   = cfg_.efficiency347();
+		normYield_[1]        = cfg_.yield1809();
+		normEfficiency_[1]   = cfg_.efficiency1809();
+		acceptance_          = cfg_.geometricAcceptance();
+		algorithmEfficiency_ = cfg_.algorithmEfficiency();
+		pileupCorrection_    = cfg_.pileupCorrection();
 		break;
 	case LineMode::SOURCE:
 		lines_             = kSourceLines;
@@ -382,6 +473,8 @@ STMSpectrumProducer::STMSpectrumProducer(Parameters const& p)
 		normEfficiency_[0] = cfg_.efficiencyCs137();
 		normYield_[1]      = cfg_.yieldEu152();
 		normEfficiency_[1] = cfg_.efficiencyEu152();
+		// The source sits in front of the detector: no acceptance, algorithm or
+		// pileup correction (acceptance_ etc. stay 1).
 		excludedEnergies_.assign(std::begin(kSourceOtherLines),
 		                         std::end(kSourceOtherLines));
 		break;
@@ -1595,10 +1688,9 @@ double STMSpectrumProducer::nmuFactor(double energy) const
 	{
 		return 0.0;
 	}
-	// All factors are validated as > 0 in the constructor.
-	return cfg_.pileupCorrection() /
-	       (cfg_.geometricAcceptance() * cfg_.algorithmEfficiency() * peakEfficiency *
-	        yield);
+	// All factors are validated as > 0 in the constructor. acceptance_,
+	// algorithmEfficiency_ and pileupCorrection_ are 1 in SOURCE mode.
+	return pileupCorrection_ / (acceptance_ * algorithmEfficiency_ * peakEfficiency * yield);
 }
 
 // Each significant contributing line gives an independent estimate of the same
@@ -2174,9 +2266,10 @@ void STMSpectrumProducer::writeJson(int                          ch,
 	    << "\",\n"
 	    << "\"integration_sigma\":" << cfg_.integrationSigma() << ",\n"
 	    << "\"significance_threshold\":" << cfg_.significanceThreshold() << ",\n"
-	    << "\"factors\":{\"geometric_acceptance\":" << cfg_.geometricAcceptance()
-	    << ",\"algorithm_efficiency\":" << cfg_.algorithmEfficiency()
-	    << ",\"pileup_correction\":" << cfg_.pileupCorrection()
+	    // The factors nmuFactor uses (BEAM: from the fcl; SOURCE: 1)
+	    << "\"factors\":{\"geometric_acceptance\":" << acceptance_
+	    << ",\"algorithm_efficiency\":" << algorithmEfficiency_
+	    << ",\"pileup_correction\":" << pileupCorrection_
 	    << ",\"yield_" << n1 << "\":" << normYield_[0] << ",\"yield_" << n2
 	    << "\":" << normYield_[1] << ",\"efficiency_" << n1 << "\":" << normEfficiency_[0]
 	    << ",\"efficiency_" << n2 << "\":" << normEfficiency_[1] << "},\n"
@@ -2203,6 +2296,56 @@ void STMSpectrumProducer::writeJson(int                          ch,
 		return;
 	}
 
+	// Append this subrun to run_<R>/history.jsonl: one small JSON object per line
+	// with only what the Normalization and Trends pages' history charts need
+	// (cumulative run N_mu, per-line net counts and centroid shifts), so the page can rebuild the run's
+	// history without downloading every full snapshot (~50 kB each). Append-only;
+	// a re-written subrun appears twice and the page keeps the last entry.
+	{
+		const std::filesystem::path historyPath = snapshotPath.parent_path() / "history.jsonl";
+		std::ofstream               history(historyPath.string(), std::ios::out | std::ios::app);
+		if(history)
+		{
+			history.precision(10);
+			history << "{\"subrun\":" << subrun << ",\"timestamp\":" << std::time(nullptr)
+			        << ",\"mode\":\"" << modeName() << "\",\"nmu\":";
+			writeJsonNumber(history, runNmu.value);
+			history << ",\"nmu_error\":";
+			writeJsonNumber(history, runNmu.error);
+			history << ",\"lines\":[";
+			for(size_t i = 0; i < runLines.size(); ++i)
+			{
+				const LineResult& line = runLines[i];
+				history << (i ? "," : "") << "{\"name\":\"" << line.fit.name
+				        << "\",\"energy_keV\":" << line.fit.energy << ",\"contributes_to_nmu\":";
+				writeJsonBoolean(history, nmuFactor(line.fit.energy) > 0.0);
+				history << ",\"net\":";
+				writeJsonNumber(history, line.net);
+				history << ",\"net_error\":";
+				writeJsonNumber(history, line.netError);
+				// Centroid vs the fixed calibration (Trends page line stability), with
+				// the tolerance calibrationConsistent applies, both in keV; null when
+				// the line was not found.
+				history << ",\"found\":";
+				writeJsonBoolean(history, line.fit.found);
+				history << ",\"shift_keV\":";
+				if(line.fit.found)
+					writeJsonNumber(history, a * line.fit.mean + b - line.fit.energy);
+				else
+					history << "null";
+				history << ",\"shift_tolerance_keV\":";
+				{
+					const double sigma    = expectedSigmaADC(line.fit.energy, a);
+					const double binWidth = cfg_.adcPerBin();
+					writeJsonNumber(history, std::abs(a) * 3.0 *
+					                             std::sqrt(sigma * sigma + binWidth * binWidth / 12.0));
+				}
+				history << "}";
+			}
+			history << "]}\n";
+		}
+	}
+
 	// Keep a small per-detector pointer to the newest completed snapshot so the
 	// monitoring page can find it without scanning run directories. The actual
 	// history remains immutable, one JSON file per run/subrun.
@@ -2223,6 +2366,9 @@ void STMSpectrumProducer::writeJson(int                          ch,
 	{
 		std::remove(latestTmp.string().c_str());
 	}
+
+	// List of runs/subruns for the pages' run and subrun pickers.
+	writeSnapshotIndex(detectorDirectory);
 }
 
 // Finalise the current subrun: write its file and advance the internal counter.

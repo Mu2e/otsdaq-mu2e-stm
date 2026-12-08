@@ -104,17 +104,22 @@ class STMSpectrumProducer : public art::EDAnalyzer
 		//              (geometricAcceptance * algorithmEfficiency * efficiencyXXX * yieldXXX)
 		// All of geometricAcceptance, algorithmEfficiency, efficiencyXXX and yieldXXX are
 		// probabilities in (0, 1] and are divided out. pileupCorrection (>= 1) multiplies.
+		// geometricAcceptance, algorithmEfficiency and pileupCorrection are BEAM-mode
+		// corrections only: in SOURCE mode the source sits in front of the detector
+		// and they are fixed at 1 (the configured values are ignored).
 		fhicl::Atom<double> geometricAcceptance{
 		    fhicl::Name("geometricAcceptance"),
-		    fhicl::Comment("Fraction of emitted photons reaching the detector, (0,1]"),
+		    fhicl::Comment("Fraction of emitted photons reaching the detector, (0,1]; "
+		                   "BEAM only (1 in SOURCE)"),
 		    1.0e-9};
 		fhicl::Atom<double> algorithmEfficiency{
 		    fhicl::Name("algorithmEfficiency"),
-		    fhicl::Comment("Online zero-suppression / pulse-finding efficiency, (0,1]"),
+		    fhicl::Comment("Online zero-suppression / pulse-finding efficiency, (0,1]; "
+		                   "BEAM only (1 in SOURCE)"),
 		    1.0};
 		fhicl::Atom<double> pileupCorrection{
 		    fhicl::Name("pileupCorrection"),
-		    fhicl::Comment("Multiplicative pileup correction, >= 1"),
+		    fhicl::Comment("Multiplicative pileup correction, >= 1; BEAM only (1 in SOURCE)"),
 		    1.0};
 		fhicl::Atom<double> yield347{
 		    fhicl::Name("yield347"),
@@ -133,7 +138,9 @@ class STMSpectrumProducer : public art::EDAnalyzer
 		    fhicl::Name("efficiency1809"),
 		    fhicl::Comment("Full-energy-peak detection efficiency at 1809 keV, (0,1]"),
 		    1.0};
-		// SOURCE mode: the same formula gives the number of source decays per line.
+		// SOURCE mode: N(line) = net / (efficiencyXXX * yieldXXX) is the number of
+		// source decays seen by the detector (no acceptance, algorithm or pileup
+		// correction). The efficiencies default to 1, so by default N = net / yield.
 		fhicl::Atom<double> yieldCs137{
 		    fhicl::Name("yieldCs137"),
 		    fhicl::Comment("Cs-137 661.7 keV emission probability per decay (SOURCE)"),
@@ -231,6 +238,8 @@ class STMSpectrumProducer : public art::EDAnalyzer
 	std::vector<double> excludedEnergies_;
 	double              normYield_[2]      = {};  // slots kIdxNorm1, kIdxNorm2
 	double              normEfficiency_[2] = {};
+	// Corrections applied in nmuFactor: the fcl values in BEAM, 1 in SOURCE.
+	double              acceptance_ = 1.0, algorithmEfficiency_ = 1.0, pileupCorrection_ = 1.0;
 	const char*         modeName() const;
 	// One producer instance runs on one detector stream (HPGe or LaBr).
 	// The first recognised STM fragment identifies which detector this PC is serving.

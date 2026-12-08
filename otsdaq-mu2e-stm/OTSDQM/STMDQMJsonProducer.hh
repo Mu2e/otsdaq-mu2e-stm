@@ -2,6 +2,9 @@
 #define OTS_STMDQMJSONPRODUCER_HH
 
 #include "art/Framework/Core/EDAnalyzer.h"
+#include "art/Framework/Principal/Event.h"
+
+#include "artdaq-core/Data/Fragment.hh"
 
 #include "fhiclcpp/types/Atom.h"
 #include "fhiclcpp/types/Comment.h"
@@ -12,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <deque>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -52,15 +56,26 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		    fhicl::Comment("Seconds between status writes; metrics and alarms are "
 		                   "evaluated over each interval"),
 		    0.5};
+		// Trend history for the Trends page: status intervals are summed into
+		// trend bins; the last trendPoints bins of the current run are kept in
+		// <jsonBasePath>trends/stm_trend_<detector>.json.
+		fhicl::Atom<double> trendInterval{
+		    fhicl::Name("trendInterval"),
+		    fhicl::Comment("Seconds per trend point (summed status intervals)"),
+		    10.0};
+		fhicl::Atom<size_t> trendPoints{
+		    fhicl::Name("trendPoints"),
+		    fhicl::Comment("Trend points kept per detector (default 720 x 10 s = 2 h)"),
+		    720};
 
 		fhicl::Atom<double> adcSampleRate{fhicl::Name("adcSampleRate"),
 		                                  fhicl::Comment("ADC sampling rate [Hz]"),
-		                                  3.0e6};
+		                                  300.0e6};
 		fhicl::Atom<int>    adcSamplesPerEWT{
 		    fhicl::Name("adcSamplesPerEWT"),
-		    fhicl::Comment("ADC samples per event window (3 MHz x 100 us); also the "
+		    fhicl::Comment("ADC samples per event window (300 MHz x 100 us); also the "
 		                   "expected raw length when raw samples are sent"),
-		    300};
+		    30000};
 		fhicl::Atom<double> dtcTicksPerEWT{
 		    fhicl::Name("dtcTicksPerEWT"),
 		    fhicl::Comment("DTC clock ticks per event window (40 MHz x 100 us)"),
@@ -73,8 +88,9 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		fhicl::Atom<int> adcTolerance{
 		    fhicl::Name("adcTolerance"),
 		    fhicl::Comment(
-		        "Allowed |dADC - dEWT * adcSamplesPerEWT| per header step [samples]"),
-		    1};
+		        "Allowed |dADC - dEWT * adcSamplesPerEWT| per header step [samples]; "
+		        "default matches dtcTolerance (2 DTC ticks = 50 ns = 15 samples at 300 MHz)"),
+		    15};
 
 		fhicl::Atom<double> maxLostFraction{
 		    fhicl::Name("maxLostFraction"),
@@ -96,6 +112,12 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		    fhicl::Comment("pulse_rate_error above this PH rate per live second [Hz]; "
 		                   "0 disables"),
 		    1.0e6};
+		fhicl::Atom<int> debugRawHeaders{
+		    fhicl::Name("debugRawHeaders"),
+		    fhicl::Comment("Print the header and decoded fields of the first N RAW "
+		                   "fragments of each detector to stdout (no sample data); "
+		                   "0 disables"),
+		    2};
 	};
 
 	using Parameters = art::EDAnalyzer::Table<Config>;
@@ -141,6 +163,17 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		void add(Counters const& o);
 	};
 
+	// One trend bin: metrics over trendInterval seconds of summed status intervals.
+	struct TrendPoint
+	{
+		std::time_t timestamp = 0;
+		int         subrun    = 0;
+		double      eventRate = 0.0, lostFraction = 0.0, pulseRate = 0.0;
+		uint64_t    ewtMissing = 0, dtcMismatches = 0, adcMismatches = 0;
+		bool        driftValid = false;
+		double      clockDriftPpm = 0.0;
+	};
+
 	struct ChannelState
 	{
 		int  lastRun     = -1;
@@ -161,6 +194,11 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		// Alarm log entries not yet written; they belong to run lastRun.
 		std::vector<std::string> alarmBuffer;
 
+		// Trend bin being filled, and the closed bins of this run (oldest first).
+		Counters               trendBin;
+		double                 trendSeconds = 0.0;
+		std::deque<TrendPoint> trend;
+
 		TimePoint lastWrite{};
 		TimePoint lastDataTime{};
 		bool      stale       = false;
@@ -178,10 +216,16 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 
 	std::unordered_map<int, ChannelState> channels_;
 
+	// RAW headers printed so far per channel (debugRawHeaders), over the whole job.
+	std::unordered_map<int, int> rawHeadersDumped_;
+
 	// Time source; replaceable for tests.
 	std::function<TimePoint()> clock_ = [] { return Clock::now(); };
 
-	Metrics computeMetrics(ChannelState const& s, double seconds) const;
+	Metrics computeMetrics(Counters const& c, double seconds) const;
+	void    addTrendInterval(int ch, ChannelState& s, int run, int subrun, double seconds) const;
+	void    writeTrendJson(int ch, ChannelState const& s, int run) const;
+	std::string makeTrendPath(int ch) const;
 	std::array<bool, kNumAlarms> evaluateAlarms(Counters const& c,
 	                                            Metrics const&  m) const;
 	void                         closeInterval(
@@ -195,6 +239,15 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 	                     bool                onSpill,
 	                     std::time_t         timestamp) const;
 	void flushAlarmLog(int ch, ChannelState& s) const;
+
+	// Print one RAW header and what the producer reads from it (debugRawHeaders).
+	void dumpRawHeader(int                      ch,
+	                   int                      index,
+	                   art::Event const&        event,
+	                   artdaq::Fragment const&  container,
+	                   size_t                   block,
+	                   artdaq::Fragment const&  inner,
+	                   ChannelState const&      s) const;
 
 	std::string makeJsonPath(int ch) const;
 	std::string makeLogPath(int ch, int run) const;
