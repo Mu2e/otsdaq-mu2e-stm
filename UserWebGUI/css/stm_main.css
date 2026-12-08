@@ -14,9 +14,10 @@ body {
 }
 
 /* ===== Light mode ===== */
+/* Light mode is dimmed to match the DQM pages (stm_layout.css). */
 .light,
 .light body {
-    background: #f5f5f5;
+    background: #cdd3da;
     color: #111;
 }
 
@@ -85,6 +86,8 @@ h1 {
 /* ===== Alarm States ===== */
 .status-box.ok { color: #4caf50; }
 .status-box.bad { color: #f44336; }
+.status-box.warn { color: #ff9800; }
+.light .status-box.warn { color: #e65100; }
 
 /* ===== Header (icon + name) ===== */
 .status-header {
@@ -126,8 +129,8 @@ h1 {
 
 /* ===== Light override ===== */
 .light .status-box {
-    background: #fff;
-    border-color: #ccc;
+    background: #dbe0e6;
+    border-color: #a9b2be;
 }
 
 /* ===== UI Controls ===== */
@@ -155,10 +158,10 @@ h1 {
     background: #2a2a2a;
 }
 
-/* ACTIVE */
+/* ACTIVE (Sound ON): soft light green in dark mode, solid green in light mode */
 .ui-btn.active {
-    border-color: #00ffaa;
-    color: #00ffaa;
+    border-color: #8fdca0;
+    color: #8fdca0;
 }
 
 /* MUTED */
@@ -169,9 +172,14 @@ h1 {
 
 /* Light */
 .light .ui-btn {
-    background: #fff;
+    background: #dbe0e6;
     color: #111;
-    border-color: #ccc;
+    border-color: #a9b2be;
+}
+
+.light .ui-btn.active {
+    border-color: #2e7d32;
+    color: #2e7d32;
 }
 
 /* ===== Menu ===== */
@@ -197,9 +205,9 @@ h1 {
 
 /* Light */
 .light .btn {
-    background: #fff;
+    background: #dbe0e6;
     color: #111;
-    border-color: #ccc;
+    border-color: #a9b2be;
 }
 
 /* ===== Labels ===== */

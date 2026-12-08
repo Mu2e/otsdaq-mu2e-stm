@@ -102,7 +102,8 @@ target_compile_options(stmdaq_build_options INTERFACE
     -Wno-unused-but-set-variable
     -Wno-type-limits
     -Wno-unused-but-set-parameter
-    -Wno-catch-value
+    # GCC-only: clang rejects unknown -W options under -Werror (CI may build with clang)
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-catch-value>
     -Wno-deprecated
     -Wno-sign-compare
   >

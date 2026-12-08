@@ -1,6 +1,7 @@
 <!DOCTYPE HTML>
 <html lang="en">
   <head>
+    <meta charset="UTF-8">
     <title>STM DQM - HPGe Alarm Log</title>
 
     <link href="/WebPath/css/fonts.css?family=Comfortaa:400" rel="stylesheet">
@@ -9,7 +10,7 @@
     <link href="../../css/stm_layout.css" rel="stylesheet">
     <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../../js/stm_dqm.js"></script>
 
     <script>
@@ -58,7 +59,10 @@
         <div class="sec-label">SPECTRA</div>
 
         <a href="STMSpectra.html">
-          <i data-lucide="activity"></i> Spectrum
+          Spectrum
+        </a>
+        <a href="STMNorm.html">
+          Normalization
         </a>
       </div>
     </div>
@@ -68,8 +72,13 @@
       <h1 id="title">Alarm Log</h1>
 
       <div class="card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-        <input id="runFilter" placeholder="Run" style="width:80px;">
-        <input id="subrunFilter" placeholder="Subrun" style="width:80px;">
+        <!-- Type a run / subrun, or pick one of the recent ones from the list -->
+        <input id="runFilter" list="runList" placeholder="Run" autocomplete="off"
+               title="Type a run or pick a recent one; empty = current run" style="width:90px;">
+        <datalist id="runList"></datalist>
+        <input id="subrunFilter" list="subrunList" placeholder="Subrun" autocomplete="off"
+               title="Type a subrun or pick one of this run's subruns" style="width:90px;">
+        <datalist id="subrunList"></datalist>
 
         <select id="alarmFilter">
           <option value="">All Alarms</option>
@@ -82,9 +91,13 @@
           <option value="900">Last 15 min</option>
         </select>
 
-        <button onclick="applyFilters()">Apply</button>
+        <button onclick="loadData(targetRun())">Apply</button>
+
+        <button onclick="goToCurrentRun()" title="Clear the run / subrun filters and follow the live run">Current Run</button>
 
         <button id="resumeBtn" onclick="resumeAuto()">Pause Live</button>
+
+        <button onclick="downloadCsv()" title="Download the rows shown in the table as a CSV file">Download CSV</button>
 
         <span id="liveStatus" style="margin-left:auto; font-weight:bold;">
           LIVE
@@ -95,12 +108,13 @@
         <table id="alarmTable">
           <thead>
             <tr>
-              <th>Time</th>
-              <th>Run</th>
-              <th>Subrun</th>
-              <th>EWT</th>
-              <th>Spill</th>
-              <th>Alarm</th>
+              <th class="sortable" data-sort="lastTime" onclick="setSort('lastTime')" title="Sort">Time<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="run" onclick="setSort('run')" title="Sort">Run<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="subrun" onclick="setSort('subrun')" title="Sort">Subrun<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="lastEWT" onclick="setSort('lastEWT')" title="Sort">EWT<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="lastSpill" onclick="setSort('lastSpill')" title="Sort">Spill<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="alarm" onclick="setSort('alarm')" title="Sort">Alarm<span class="sort-arrow"></span></th>
+              <th>Details (interval that raised it)</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -115,6 +129,163 @@
 
       let autoRefresh = true;
       let fullData = [];
+
+      // Recent runs / subruns offered in the Run and Subrun lists
+      const RECENT_RUNS = 20;
+      const RECENT_SUBRUNS = 20;
+      let currentRun = null;   // run of the live DQM status
+
+      // ----- Table sort: click a column header; again to reverse. Default newest first.
+      let sortKey = "lastTime";
+      let sortDir = -1;
+      let shownGroups = [];    // rows currently in the table (for the CSV download)
+
+      function setSort(key) {
+          if (sortKey === key) sortDir = -sortDir;
+          else { sortKey = key; sortDir = key === "lastTime" ? -1 : 1; }
+          updateSortArrows();
+          applyFilters();
+      }
+
+      function updateSortArrows() {
+          document.querySelectorAll("#alarmTable th.sortable").forEach(th => {
+              const arrow = th.querySelector(".sort-arrow");
+              if (arrow) arrow.textContent = th.dataset.sort === sortKey ? (sortDir > 0 ? " ▲" : " ▼") : "";
+          });
+      }
+
+      function sortValue(g) {
+          if (sortKey === "alarm") return formatAlarm(g.alarm);
+          if (sortKey === "lastSpill") return g.lastSpill ? 1 : 0;
+          return g[sortKey];
+      }
+
+      function compareGroups(a, b) {
+          const x = sortValue(a), y = sortValue(b);
+          const nx = Number(x), ny = Number(y);
+          const c = Number.isFinite(nx) && Number.isFinite(ny)
+              ? nx - ny
+              : String(x).localeCompare(String(y));
+          return c * sortDir || b.lastTime - a.lastTime;  // ties: newest first
+      }
+
+      // ----- CSV of the rows shown in the table
+      function csvCell(v) {
+          const s = String(v ?? "");
+          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      }
+
+      function downloadCsv() {
+          const header = ["time", "run", "subrun", "ewt", "spill", "alarm", "severity", "count", "details"];
+          const rows = shownGroups.map(g => [
+              new Date(g.lastTime * 1000).toISOString(),
+              g.run, g.subrun, g.lastEWT, g.lastSpill ? "ON" : "OFF",
+              formatAlarm(g.alarm), getAlarmSeverity(g.alarm), g.count,
+              formatAlarmDetails(g.alarm, g.lastWindow)
+          ]);
+          const csv = [header, ...rows].map(r => r.map(csvCell).join(",")).join("\n") + "\n";
+
+          const subrun = document.getElementById("subrunFilter").value.trim();
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+          link.download = `stm_alarms_${getDetector()}_run_${targetRun() ?? "unknown"}` +
+                          (subrun ? `_subrun_${subrun}` : "") + ".csv";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      }
+
+      // ----- Filters in the page address (e.g. STMAlarms.html?run=126040&subrun=3),
+      // so a link opens this exact view and a refresh keeps it.
+      const URL_FILTERS = { run: "runFilter", subrun: "subrunFilter", alarm: "alarmFilter", since: "timeFilter" };
+      let pendingAlarmFilter = "";  // alarm from the URL, applied once its option exists
+
+      function readUrlFilters() {
+          const params = new URLSearchParams(window.location.search);
+          for (const [name, id] of Object.entries(URL_FILTERS)) {
+              const v = params.get(name);
+              if (v === null) continue;
+              if (name === "alarm") pendingAlarmFilter = v;
+              else document.getElementById(id).value = v;
+          }
+      }
+
+      function writeUrlFilters() {
+          const params = new URLSearchParams();
+          for (const [name, id] of Object.entries(URL_FILTERS)) {
+              let v = document.getElementById(id).value.trim();
+              if (name === "alarm" && !v) v = pendingAlarmFilter;
+              if (v && !(name === "since" && v === "0")) params.set(name, v);
+          }
+          const qs = params.toString();
+          const search = qs ? `?${qs}` : "";
+          if (search !== window.location.search) {
+              window.history.replaceState(null, "", window.location.pathname + search);
+              rememberCurrentPage();
+          }
+      }
+
+      // Run picked in the Run field (digits only), else "" = follow the current run
+      function selectedRun() {
+          const v = document.getElementById("runFilter").value.trim();
+          return /^\d+$/.test(v) ? v : "";
+      }
+
+      function targetRun() {
+          return selectedRun() || currentRun;
+      }
+
+      function fillDatalist(id, values, labelOf) {
+          const list = document.getElementById(id);
+          if (!list) return;
+          // Rebuild only when the contents change, so an open list does not flicker
+          const key = values.map(v => `${v}:${labelOf ? labelOf(v) : ""}`).join(",");
+          if (list.dataset.key === key) return;
+          list.dataset.key = key;
+          list.innerHTML = "";
+          values.forEach(v => {
+              const opt = document.createElement("option");
+              opt.value = String(v);
+              const label = labelOf ? labelOf(v) : "";
+              if (label) opt.label = label;
+              list.appendChild(opt);
+          });
+      }
+
+      // Runs with an alarm log, from the index the DQM producer writes next to
+      // the logs (stm_alarm_runs_<detector>.json). Without it only the current
+      // run is offered.
+      async function updateRunList() {
+          let runs = [];
+          try {
+              const url = `../../json/logs/stm_alarm_runs_${getDetector()}.json`;
+              const res = await fetch(url + "?_=" + Date.now(), { cache: "no-store" });
+              if (res.ok) {
+                  const index = await res.json();
+                  if (Array.isArray(index.runs)) {
+                      runs = index.runs.map(Number).filter(Number.isFinite);
+                  }
+              }
+          } catch (err) {
+              // index not written yet: fall back to the current run below
+          }
+
+          const current = Number(currentRun);
+          if (Number.isFinite(current) && !runs.includes(current)) runs.push(current);
+
+          runs = [...new Set(runs)].sort((a, b) => b - a).slice(0, RECENT_RUNS);
+          fillDatalist("runList", runs, r => (r === current ? "current run" : ""));
+      }
+
+      // Subruns present in the loaded run's log, newest first
+      function updateSubrunList() {
+          const subruns = [...new Set(fullData.map(e => Number(e.subrun)))]
+              .filter(Number.isFinite)
+              .sort((a, b) => b - a)
+              .slice(0, RECENT_SUBRUNS);
+          fillDatalist("subrunList", subruns);
+      }
 
       //  Alarm JSON path
       function getAlarmPath(run) {
@@ -143,6 +314,18 @@
       function resumeAuto() {
           autoRefresh = !autoRefresh;
           updateLiveUI();
+          // Live means the current run: an older run's log no longer changes.
+          if (autoRefresh) goToCurrentRun();
+      }
+
+      // Back to the live log of the current run: clear the run and subrun
+      // filters, resume live updates and reload straight away.
+      function goToCurrentRun() {
+          document.getElementById("runFilter").value = "";
+          document.getElementById("subrunFilter").value = "";
+          autoRefresh = true;
+          updateLiveUI();
+          update();
       }
 
       function setupInteractionPause() {
@@ -151,6 +334,16 @@
               el.addEventListener("focus", () => { autoRefresh = false; updateLiveUI(); });
               el.addEventListener("input", () => { autoRefresh = false; updateLiveUI(); });
           });
+
+          // Choosing another run loads that run's log; its subruns differ, so the
+          // subrun filter is cleared.
+          document.getElementById("runFilter").addEventListener("change", () => {
+              document.getElementById("subrunFilter").value = "";
+              loadData(targetRun());
+          });
+          document.getElementById("subrunFilter").addEventListener("change", applyFilters);
+          document.getElementById("alarmFilter").addEventListener("change", applyFilters);
+          document.getElementById("timeFilter").addEventListener("change", applyFilters);
       }
 
       async function loadData(run) {
@@ -179,6 +372,7 @@
               fullData = Array.isArray(data) ? data : [];
 
               populateAlarmTypes();
+              updateSubrunList();
               applyFilters();
 
 	  } catch (err) {
@@ -186,6 +380,7 @@
               console.error("URL was:", url);
 
               fullData = [];
+              updateSubrunList();
               applyFilters();
 	  }
       }
@@ -200,6 +395,26 @@
               .map(([k]) => k);
       }
 
+      // The numbers behind an alarm, from the "window" object of the log entry.
+      function formatAlarmDetails(alarm, w) {
+          if (!w) return "";
+          const n = k => Number(w[k]) || 0;
+          const pct = k => (100 * n(k)).toFixed(2) + " %";
+          switch (alarm) {
+              case "header_error":      return `${n("header_errors")} corrupt header(s) in ${n("events")} events`;
+              case "ewt_order_error":   return `${n("ewt_duplicates")} repeated, ${n("ewt_backwards")} backwards`;
+              case "ewt_gap_error":     return `${n("ewt_missing")} missing windows (${pct("lost_fraction")})`;
+              case "dtc_clock_error":   return `${n("dtc_mismatches")} DTC step mismatch(es)`;
+              case "adc_clock_error":   return `${n("adc_mismatches")} ADC step mismatch(es)`;
+              case "clock_drift_error": return `drift ${n("clock_drift_ppm").toFixed(1)} ppm`;
+              case "data_flag_error":   return `${n("data_flags")} header(s) flagged badData / missing`;
+              case "raw_length_error":  return `${n("raw_length_errors")} header(s) with bad raw length`;
+              case "pulse_rate_error":  return `pulse rate ${n("pulse_rate_hz").toFixed(0)} Hz`;
+              case "cleared":           return `${n("events")} events, no alarm`;
+              default:                  return "";
+          }
+      }
+
       function populateAlarmTypes() {
           const set = new Set();
 
@@ -208,11 +423,18 @@
           });
 
           const select = document.getElementById("alarmFilter");
+          // Keep the chosen alarm (or the one from the URL) across rebuilds
+          const keep = select.value || pendingAlarmFilter;
+          if (keep) set.add(keep);
+
           select.innerHTML = `<option value="">All Alarms</option>`;
 
           [...set].sort().forEach(a => {
-              select.innerHTML += `<option value="${a}">${formatAlarm(a)}</option>`;
+              select.innerHTML += `<option value="${escapeHtml(a)}">${escapeHtml(formatAlarm(a))}</option>`;
           });
+
+          select.value = keep;
+          pendingAlarmFilter = "";
       }
 
       function applyFilters() {
@@ -256,7 +478,8 @@
                           count: 0,
                           lastTime: ts,
                           lastEWT: ewt,
-                          lastSpill: spill
+                          lastSpill: spill,
+                          lastWindow: entry.window || null
                       };
                   }
 
@@ -267,11 +490,13 @@
                       g.lastTime = ts;
                       g.lastEWT = ewt;
                       g.lastSpill = spill;
+                      g.lastWindow = entry.window || null;
                   }
               });
           });
 
-          const sorted = Object.values(groups).sort((a, b) => b.lastTime - a.lastTime);
+          const sorted = Object.values(groups).sort(compareGroups);
+          shownGroups = sorted;
 
           sorted.forEach(g => {
 
@@ -290,14 +515,18 @@
                 <td>${g.subrun}</td>
                 <td>${g.lastEWT}</td>
                 <td>${g.lastSpill ? "ON" : "OFF"}</td>
-                <td>
+                <td class="alarm-cell">
                     ${formatAlarm(g.alarm)}
                     ${g.count > 1 ? `<span style="opacity:0.7;"> (x${g.count})</span>` : ""}
+                    <span class="sev-tag">${{ bad: "BAD", warn: "WARN", ok: "OK" }[getAlarmSeverity(g.alarm)] ?? ""}</span>
                 </td>
+                <td style="font-size:12px;">${formatAlarmDetails(g.alarm, g.lastWindow)}</td>
             `;
 
               table.appendChild(row);
           });
+
+          writeUrlFilters();
       }
 
       async function update() {
@@ -305,13 +534,18 @@
               const data = await fetchSTM();
               updateBanner(data);
 
-              const run = data.run ?? "N/A";
+              currentRun = data.run ?? null;
 
+              const shown = targetRun();
               document.getElementById("title").textContent =
-                  `Alarm Log (Run ${run})`;
+                  shown && String(shown) !== String(currentRun)
+                      ? `Alarm Log (Run ${shown}; current run ${currentRun ?? "N/A"})`
+                      : `Alarm Log (Run ${currentRun ?? "N/A"})`;
+
+              updateRunList();
 
               if (autoRefresh) {
-                  await loadData(run);
+                  await loadData(shown);
               }
 
           } catch (err) {
@@ -325,10 +559,12 @@
 
       window.addEventListener("load", () => {
           lucide.createIcons();
+          readUrlFilters();
+          updateSortArrows();
           setupInteractionPause();
           updateLiveUI();
           update();
-          setInterval(update, 2000);
+          startPolling(update, 2000);
       });
 
     </script>

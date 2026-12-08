@@ -10,7 +10,7 @@
     <link href="../../css/stm_layout.css" rel="stylesheet">
     <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../../js/stm_dqm.js"></script>
 
     <script>
@@ -60,7 +60,10 @@
 	<div class="sec-label">SPECTRA</div>
 
 	<a href="STMSpectra.html">
-	  <i data-lucide="activity"></i> Spectrum
+	  Spectrum
+	</a>
+	<a href="STMNorm.html">
+	  Normalization
 	</a>
 
       </div>
@@ -75,34 +78,17 @@
       </div>
 
       <div style="opacity:0.6; font-size:12px; margin-bottom:10px;">
-	Live system snapshot
+	Live system snapshot: one status interval (about 0.5 s) of RAW headers; <span class="stm-mode-word">Beam</span> values from the last completed subrun
       </div>
 
-      <!--  Detector Status  -->
+      <!--  Beam (STMSpectrumProducer)  -->
       <div class="section">
-	<h3 class="section-title">Detector Status</h3>
+	<h3 class="section-title"><span class="stm-mode-word">Beam</span> Normalization</h3>
 	<div class="grid">
-
-	  <div class="card">
-            <h3>Calibration (a)</h3>
-            <div class="value" id="calA">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>Resolution (A)</h3>
-            <div class="value" id="resA">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>Cs137 Peak (ADC)</h3>
-            <div class="value" id="csMean">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>χ² / ndf</h3>
-            <div class="value" id="chi2">--</div>
-	  </div>
-
+	  <div class="card"><h3><span class="stm-mode-word">Beam</span> Calibration</h3><div class="value" id="calStatus">--</div></div>
+	  <div class="card"><h3><span id="shiftNorm1Label">347 keV</span> Shift (keV)</h3><div class="value" id="shiftNorm1">--</div></div>
+	  <div class="card"><h3><span id="shiftNorm2Label">1809 keV</span> Shift (keV)</h3><div class="value" id="shiftNorm2">--</div></div>
+	  <div class="card"><h3>Run <span class="stm-nsym">N<sub>μ</sub></span><span id="runNmuLines"></span></h3><div class="value" id="runNmu">--</div></div>
 	</div>
       </div>
 
@@ -110,27 +96,33 @@
       <div class="section">
 	<h3 class="section-title">Data Flow</h3>
 	<div class="grid">
+	  <div class="card"><h3>Event Rate (Hz)</h3><div class="value" id="eventRate">--</div><div class="sub" id="eventRateSub"></div></div>
+	  <div class="card"><h3>Event Windows Received</h3><div class="value" id="liveFraction">--</div><div class="sub" id="liveFractionSub"></div></div>
+	  <div class="card"><h3>Pulse Rate (Hz)</h3><div class="value" id="pulseRate">--</div><div class="sub" id="pulseRateSub"></div></div>
+	  <div class="card"><h3>Total Events (run)</h3><div class="value" id="totalEvents">--</div></div>
+	</div>
+      </div>
 
-	  <div class="card">
-            <h3>Event Rate (Hz)</h3>
-            <div class="value" id="eventRate">--</div>
-	  </div>
+      <!--  Timing  -->
+      <div class="section">
+	<h3 class="section-title">Timing (this interval)</h3>
+	<div class="grid">
+	  <div class="card"><h3>Missing Event Windows</h3><div class="value" id="ewtMissing">--</div><div class="sub" id="ewtMissingSub"></div></div>
+	  <div class="card"><h3>EWT Repeated / Backwards</h3><div class="value" id="ewtOrder">--</div></div>
+	  <div class="card"><h3>DTC Clock Mismatches</h3><div class="value" id="dtcMismatch">--</div></div>
+	  <div class="card"><h3>ADC Clock Mismatches</h3><div class="value" id="adcMismatch">--</div></div>
+	  <div class="card"><h3>ADC/DTC Clock Drift (ppm)</h3><div class="value" id="clockDrift">--</div><div class="sub" id="clockDriftSub"></div></div>
+	</div>
+      </div>
 
-	  <div class="card">
-            <h3>Events / Window</h3>
-            <div class="value" id="events">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>EWT Span (ticks)</h3>
-            <div class="value" id="ewtSpan">--</div>
-	  </div>
-
-	  <div class="card">
-	    <h3>Total Events</h3>
-	    <div class="value" id="totalEvents">--</div>
-	  </div>
-
+      <!--  Integrity  -->
+      <div class="section">
+	<h3 class="section-title">Header Integrity (this interval)</h3>
+	<div class="grid">
+	  <div class="card"><h3>Corrupt Headers</h3><div class="value" id="headerErrors">--</div></div>
+	  <div class="card"><h3>DAQ Data Flags</h3><div class="value" id="dataFlags">--</div><div class="sub">badData / missing</div></div>
+	  <div class="card"><h3>Raw Length Errors</h3><div class="value" id="rawLength">--</div></div>
+	  <div class="card"><h3>ZS Occupancy</h3><div class="value" id="zsOccupancy">--</div><div class="sub">fraction of samples kept by ZS</div></div>
 	</div>
       </div>
 
@@ -138,45 +130,9 @@
       <div class="section">
 	<h3 class="section-title">Spill</h3>
 	<div class="grid">
-
-	  <div class="card">
-            <h3>End State</h3>
-            <div class="value" id="spillState">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>Transitions</h3>
-            <div class="value" id="spillTrans">--</div>
-	  </div>
-
-	</div>
-      </div>
-
-      <!--  Timing Health  -->
-      <div class="section">
-	<h3 class="section-title">Timing Health</h3>
-	<div class="grid">
-
-	  <div class="card">
-            <h3>EWT Small Jumps</h3>
-            <div class="value" id="ewtSmall">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>EWT Transition Issues</h3>
-            <div class="value" id="ewtTrans">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>DTC Jumps</h3>
-            <div class="value" id="dtcJumps">--</div>
-	  </div>
-
-	  <div class="card">
-            <h3>ADC Jumps</h3>
-            <div class="value" id="adcJumps">--</div>
-	  </div>
-
+	  <div class="card"><h3>Spill Flag</h3><div class="value" id="spillState">--</div></div>
+	  <div class="card"><h3>On-Spill Fraction</h3><div class="value" id="spillFraction">--</div></div>
+	  <div class="card"><h3>Transitions (run)</h3><div class="value" id="spillTrans">--</div></div>
 	</div>
       </div>
 
@@ -190,103 +146,78 @@
 
     <script>
 
-      localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
-      function getOverviewState() {
-	  return JSON.parse(localStorage.getItem("overviewState") || "{}");
-      }
-
-      function setOverviewState(state) {
-	  localStorage.setItem("overviewState", JSON.stringify(state));
-      }
+      const fmtPct = (v, digits = 2) => (100 * (Number(v) || 0)).toFixed(digits) + " %";
 
       async function update() {
 	  try {
               const data = await fetchSTM();
+              const cfg = dqmConfig(data);
+              const st = dqmStates(data);
+              const w = data.window || {}, t = data.timing || {}, i = data.integrity || {}, d = data.detector || {};
 
-              //  Detector Health
-              const health = getDetectorHealth(data);
-
-              setCard("calA",
-		      health.calibration !== null ? health.calibration.toFixed(4) : "--",
-		      health.states.calibration
-		     );
-
-              setCard("resA",
-		      health.resolution !== null ? health.resolution.toFixed(2) : "--",
-		      health.states.resolution || "ok"
-		     );
-
-              const cs = data.spectrum?.peaks?.find(p => p.name === "Cs137");
-
-              if (cs && cs.mean) {
-		  setCard("csMean", cs.mean.toFixed(1), health.states.peakShift);
-              } else {
-		  setCard("csMean", "--", "warn");
+              //  Beam health from the latest completed-subrun snapshot
+              //  (STMSpectrumProducer). Independent of the live DQM JSON.
+              try {
+                  const beam = getBeamHealth(await getLatestNormalizationSnapshot());
+                  const fmtShift = v => (v === null ? "--" : (v >= 0 ? "+" : "") + v.toFixed(2));
+                  setCard("calStatus", beam?.calibrationStatus ?? "--", beam?.calibrationState ?? "warn");
+                  // Normalization lines of the producer's mode: 347/1809 keV (BEAM) or 662/344 keV (SOURCE)
+                  if (beam) {
+                      stmApplyModeLabels(beam.mode);
+                      document.getElementById("shiftNorm1Label").textContent = beam.normLabels[0] ?? "--";
+                      document.getElementById("shiftNorm2Label").textContent = beam.normLabels[1] ?? "--";
+                  }
+                  setCard("shiftNorm1", fmtShift(beam?.shiftNorm1.value ?? null), beam?.shiftNorm1.state ?? "warn");
+                  setCard("shiftNorm2", fmtShift(beam?.shiftNorm2.value ?? null), beam?.shiftNorm2.state ?? "warn");
+                  // SOURCE: integral counts of both normalization lines, not the corrected N
+                  const source = beam?.mode === "SOURCE";
+                  document.getElementById("runNmuLines").textContent =
+                      source ? ` (${beam.integrals.map(x => x.label).join(" / ")})` : "";
+                  setCard("runNmu",
+                          source ? beam.integrals.map(x => stmFormatCounts(x.net)).join(" / ")
+                          : beam?.nmu !== null && beam?.nmu !== undefined ? beam.nmu.toExponential(3) : "--",
+                          beam?.nmuState ?? "warn");
+              } catch (err) {
+                  console.warn("Overview: normalization snapshot unavailable:", err);
+                  for (const id of ["calStatus", "shiftNorm1", "shiftNorm2", "runNmu"]) setCard(id, "--", "warn");
               }
 
-              setCard("chi2",
-		      health.chi2 ? health.chi2.toFixed(2) : "--",
-		      health.states.chi2
-		     );
-
-              //  Data Flow
-              const events = data.window?.events ?? 0;
-              const first  = data.window?.first_ewt ?? 0;
-              const last   = data.window?.last_ewt ?? 0;
-
-              const span = last - first;
-              const rate = events / 0.5;
-
-              const flowState = events === 0 ? "bad" : "ok";
-              const spanState = span <= 0 ? "bad" : "ok";
-
-              setCard("eventRate", rate.toFixed(2), flowState);
-              setCard("events", events, flowState);
-              setCard("ewtSpan", span, spanState);
-
+              //  Data flow
+              const rate = Number(w.event_rate_hz) || 0;
+              setCard("eventRate", rate.toFixed(0), worstState(st.flow, st.stale));
+              setCardSub("eventRateSub", `nominal ${(1e6 / cfg.eventWindowUs).toFixed(0)} Hz` +
+                         (data.stale ? " — EWT not advancing" : ""));
+              setCard("liveFraction", fmtPct(w.live_fraction, 2), st.lost);
+              setCardSub("liveFractionSub", `run: ${fmtPct(1 - (Number(data.run_totals?.lost_fraction) || 0), 2)}`);
+              setCard("pulseRate", (Number(d.pulse_rate_hz) || 0).toFixed(0), st.pulse);
+              setCardSub("pulseRateSub", `${(Number(d.pulses_per_event) || 0).toFixed(2)} per event window`);
 	      const totalEvents = data.total_events ?? 0;
 	      setCard("totalEvents", totalEvents.toLocaleString(), totalEvents > 0 ? "ok" : "warn");
 
-              //  Spill
-              const spillEnd = data.spill?.end ?? false;
-              const spillText = spillEnd ? "ON" : "OFF";
-
-              setCard("spillState", spillText, spillEnd ? "ok" : "warn");
-              let state = getOverviewState();
-
-	      if (!state.initialized) {
-		  state = {
-		      initialized: true,
-		      spillTrans: 0,
-		      lastTimestamp: null
-		  };
-	      }
-
-	      if (state.lastTimestamp !== data.timestamp) {
-		  state.spillTrans = data.timing?.spill_transitions ?? 0;
-		  state.lastTimestamp = data.timestamp;
-	      }
-
-	      setOverviewState(state);
-
-	      setCard("spillTrans", state.spillTrans, "ok");
-
               //  Timing
-              const T = DQM_THRESHOLDS.timing;
+              setCard("ewtMissing", t.ewt_missing ?? 0, st.lost);
+              setCardSub("ewtMissingSub", `${t.ewt_gaps ?? 0} gap(s); alarm above ${fmtPct(cfg.maxLostFraction, 2)}`);
+              setCard("ewtOrder", (t.ewt_duplicates ?? 0) + (t.ewt_backwards ?? 0), st.order);
+              setCard("dtcMismatch", t.dtc_mismatches ?? 0, st.dtc);
+              setCard("adcMismatch", t.adc_mismatches ?? 0, st.adc);
+              setCard("clockDrift", (Number(t.clock_drift_ppm) || 0).toFixed(2), st.drift);
+              setCardSub("clockDriftSub", `alarm above ±${cfg.maxClockDriftPpm} ppm`);
 
-              const ewtSmall = data.timing?.ewt_small_jumps ?? 0;
-              const ewtTrans = data.timing?.ewt_transition_issues ?? 0;
-              const dtc      = data.timing?.dtc_jumps ?? 0;
-              const adc      = data.timing?.adc_jumps ?? 0;
+              //  Integrity
+              setCard("headerErrors", i.header_errors ?? 0, st.header);
+              setCard("dataFlags", (i.bad_data_flags ?? 0) + " / " + (i.missing_flags ?? 0), st.flags);
+              setCard("rawLength", i.raw_length_errors ?? 0, st.rawLength);
+              setCard("zsOccupancy", fmtPct(d.zs_occupancy, 2), "ok");
 
-              setCard("ewtSmall", ewtSmall, getState(ewtSmall, T.ewt_small_warn, T.ewt_small_bad));
-              setCard("ewtTrans", ewtTrans, getState(ewtTrans, T.ewt_small_warn, T.ewt_small_bad));
-              setCard("dtcJumps", dtc, getState(dtc, T.dtc_warn, T.dtc_bad));
-              setCard("adcJumps", adc, getState(adc, T.adc_warn, T.adc_bad));
+              //  Spill (flag not yet used in the data)
+              const spillOn = data.spill?.end ?? false;
+              setCard("spillState", spillOn ? "ON" : "OFF", spillOn ? "ok" : "warn");
+              setCard("spillFraction", fmtPct(data.spill?.on_fraction, 1), "ok");
+              setCard("spillTrans", data.run_totals?.spill_transitions ?? 0, "ok");
 
               //  Alarms
-              renderAlarms("alarms", data.alarms, Object.keys(data.alarms));
+              renderAlarms("alarms", data.alarms || {}, Object.keys(data.alarms || {}));
 
               //  Banner
               updateBanner(data);
@@ -310,7 +241,7 @@
 	  lucide.createIcons();
       });
 
-      setInterval(update, 1000);
+      startPolling(update, 1000);
       update();
 
     </script>

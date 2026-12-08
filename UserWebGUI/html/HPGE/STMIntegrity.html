@@ -10,7 +10,7 @@
   <link href="../../css/stm_layout.css" rel="stylesheet">
   <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="../../js/lib/lucide-1.88.0.min.js"></script>
   <script src="../../js/stm_dqm.js"></script>
 
 <script>
@@ -62,7 +62,10 @@
     <div class="sec-label">SPECTRA</div>
 
     <a href="STMSpectra.html">
-      <i data-lucide="activity"></i> Spectrum
+      Spectrum
+    </a>
+    <a href="STMNorm.html">
+      Normalization
     </a>
 
   </div>
@@ -77,28 +80,18 @@
     Updating...
   </div>
 
+  <div style="opacity:0.6; font-size:12px; margin-bottom:10px;">
+    RAW header content for the current status interval; run totals underneath.
+  </div>
+
   <div class="grid">
-
-    <div class="card">
-      <h3>Event Continuity</h3>
-      <div class="value" id="continuity">--</div>
-    </div>
-
-    <div class="card">
-      <h3>Timing Consistency</h3>
-      <div class="value" id="timing">--</div>
-    </div>
-
-    <div class="card">
-      <h3>Clock Health</h3>
-      <div class="value" id="clock">--</div>
-    </div>
-
-    <div class="card">
-      <h3>Overall Integrity</h3>
-      <div class="value" id="overall">--</div>
-    </div>
-
+    <div class="card"><h3>Data Flow</h3><div class="value" id="continuity">--</div><div class="sub" id="continuitySub"></div></div>
+    <div class="card"><h3>Corrupt Headers</h3><div class="value" id="headers">--</div><div class="sub" id="headersSub"></div></div>
+    <div class="card"><h3>DAQ Data Flags</h3><div class="value" id="flags">--</div><div class="sub" id="flagsSub"></div></div>
+    <div class="card"><h3>Raw Length</h3><div class="value" id="rawLength">--</div><div class="sub" id="rawLengthSub"></div></div>
+    <div class="card"><h3>Prescaled Windows</h3><div class="value" id="prescale">--</div><div class="sub">raw / ZS samples not sent</div></div>
+    <div class="card"><h3>Detector Activity</h3><div class="value" id="activity">--</div><div class="sub" id="activitySub"></div></div>
+    <div class="card"><h3>Overall Integrity</h3><div class="value" id="overall">--</div></div>
   </div>
 
   <div class="alarm-box">
@@ -110,93 +103,40 @@
 
 <script>
 
-localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
 async function update() {
     try {
         const data = await fetchSTM();
+        const cfg = dqmConfig(data);
+        const st = dqmStates(data);
+        const w = data.window || {}, i = data.integrity || {}, d = data.detector || {}, r = data.run_totals || {};
+        const events = Number(w.events) || 0;
 
-        const T = DQM_THRESHOLDS.timing;
+        // Data flow: headers arriving, EWT advancing
+        const flowState = worstState(st.flow, st.stale);
+        setCard("continuity", data.stale ? "STALLED" : events === 0 ? "NO FLOW" : "OK", flowState);
+        setCardSub("continuitySub", `${events.toLocaleString()} headers in ${(Number(w.seconds) || 0).toFixed(2)} s`);
 
-        const events = data.window?.events ?? 0;
-        const first  = data.window?.first_ewt ?? 0;
-        const last   = data.window?.last_ewt ?? 0;
+        setCard("headers", i.header_errors ?? 0, st.header);
+        setCardSub("headersSub", `bad anchor words; run ${r.header_errors ?? 0}`);
 
-        const ewtSmall = data.timing?.ewt_small_jumps ?? 0;
-        const ewtTrans = data.timing?.ewt_transition_issues ?? 0;
+        setCard("flags", `${i.bad_data_flags ?? 0} / ${i.missing_flags ?? 0}`, st.flags);
+        setCardSub("flagsSub", `badData / missing; run ${(r.bad_data_flags ?? 0)} / ${(r.missing_flags ?? 0)}`);
 
-        const dtc = data.timing?.dtc_jumps ?? 0;
-        const adc = data.timing?.adc_jumps ?? 0;
+        setCard("rawLength", i.raw_length_errors ?? 0, st.rawLength);
+        setCardSub("rawLengthSub", `must be 0 or ${cfg.adcSamplesPerEWT} ± ${cfg.rawLengthTolerance}; run ${r.raw_length_errors ?? 0}`);
 
-        // ===== Event Continuity =====
-        let state = JSON.parse(localStorage.getItem("integrityState") || "{}");
+        const pct = v => events > 0 ? (100 * (Number(v) || 0) / events).toFixed(1) + " %" : "--";
+        setCard("prescale", `${pct(i.raw_prescaled)} / ${pct(i.zs_prescaled)}`, "ok");
 
-        state.emptyCount = state.emptyCount || 0;
+        setCard("activity", (Number(d.pulse_rate_hz) || 0).toFixed(0) + " Hz", st.pulse);
+        setCardSub("activitySub", `pulse rate; ZS ${(100 * (Number(d.zs_occupancy) || 0)).toFixed(2)} % of samples, ` +
+                   `${(Number(d.zs_regions_per_event) || 0).toFixed(2)} regions/window`);
 
-if (events === 0) {
-    state.emptyCount++;
-} else {
-    state.emptyCount = 0;
-}
+        const overall = worstState(flowState, st.header, st.flags, st.rawLength, st.pulse);
+        setCard("overall", overall === "ok" ? "OK" : overall === "warn" ? "DEGRADED" : "BAD", overall);
 
-localStorage.setItem("integrityState", JSON.stringify(state));
-
-let continuityState = "ok";
-
-if (state.emptyCount > 3) {
-    continuityState = "bad";
-}
-
-        setCard("continuity",
-            continuityState === "ok" ? "OK" : "NO FLOW",
-            continuityState
-        );
-
-        // ===== Timing Consistency =====
-        const timingVal = ewtSmall + ewtTrans;
-
-        const timingState = getState(
-            timingVal,
-            T.ewt_small_warn,
-            T.ewt_small_bad
-        );
-
-        setCard("timing",
-            timingVal === 0 ? "OK" : timingVal,
-            timingState
-        );
-
-        // ===== Clock Health =====
-        const dtcState = getState(dtc, T.dtc_warn, T.dtc_bad);
-        const adcState = getState(adc, T.adc_warn, T.adc_bad);
-
-        let clockState = "ok";
-        if (dtcState === "bad" || adcState === "bad") clockState = "bad";
-        else if (dtcState === "warn" || adcState === "warn") clockState = "warn";
-
-        let clockText = "OK";
-        if (clockState !== "ok") {
-            clockText = `DTC: ${dtc} | ADC: ${adc}`;
-        }
-
-        setCard("clock", clockText, clockState);
-
-        // ===== Overall Integrity =====
-        const states = [continuityState, timingState, clockState];
-
-        let overallState = "ok";
-
-        if (states.includes("bad")) overallState = "bad";
-        else if (states.includes("warn")) overallState = "warn";
-
-        setCard("overall",
-            overallState === "ok" ? "OK" :
-            overallState === "warn" ? "DEGRADED" : "BAD",
-            overallState
-        );
-
-        // ===== Alarms =====
-        renderAlarms("alarms", data.alarms, Object.keys(data.alarms));
+        renderAlarms("alarms", data.alarms || {}, DQM_ALARMS.integrity);
 
         updateBanner(data);
 
@@ -218,7 +158,7 @@ window.addEventListener("load", () => {
     lucide.createIcons();
 });
 
-setInterval(update, 1000);
+startPolling(update, 1000);
 update();
 
 </script>

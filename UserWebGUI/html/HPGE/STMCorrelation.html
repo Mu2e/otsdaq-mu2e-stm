@@ -10,7 +10,8 @@
     <link href="../../css/stm_layout.css" rel="stylesheet">
     <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="../../js/lib/lucide-1.88.0.min.js"></script>
+    <script src="../../js/lib/chart-4.6.3.umd.min.js"></script>
     <script src="../../js/stm_dqm.js"></script>
 
     <script>
@@ -61,7 +62,10 @@
 	<div class="sec-label">SPECTRA</div>
 
 	<a href="STMSpectra.html">
-	  <i data-lucide="activity"></i> Spectrum
+	  Spectrum
+	</a>
+	<a href="STMNorm.html">
+	  Normalization
 	</a>
 
       </div>
@@ -70,33 +74,33 @@
 
     <div class="main">
 
-      <h1>Correlation</h1>
+      <h1>Clock Correlation</h1>
 
       <div id="lastUpdate" style="opacity:0.6; font-size:12px; margin-bottom:15px;">
 	Updating...
       </div>
 
+      <div style="opacity:0.6; font-size:12px; margin-bottom:10px;">
+	Between consecutive RAW headers, ΔDTC and ΔADC must equal ΔEWT times the nominal ticks / samples per
+	event window. Mismatches are clock jumps; the drift is the ADC/DTC rate ratio over the interval.
+      </div>
+
       <div class="grid">
+	<div class="card"><h3>DTC Ticks / EWT</h3><div class="value" id="dtcPerEwt">--</div><div class="sub" id="dtcPerEwtSub"></div></div>
+	<div class="card"><h3>ADC Clock Ticks / EWT</h3><div class="value" id="adcPerEwt">--</div><div class="sub" id="adcPerEwtSub"></div></div>
+	<div class="card"><h3>ADC/DTC Clock Drift (ppm)</h3><div class="value" id="drift">--</div><div class="sub" id="driftSub"></div></div>
+	<div class="card"><h3>DTC Mismatches</h3><div class="value" id="dtcMismatch">--</div><div class="sub" id="dtcMismatchSub"></div></div>
+	<div class="card"><h3>ADC Mismatches</h3><div class="value" id="adcMismatch">--</div><div class="sub" id="adcMismatchSub"></div></div>
+	<div class="card"><h3>Clean Steps</h3><div class="value" id="cleanSteps">--</div><div class="sub">steps used for the averages</div></div>
+      </div>
 
-	<div class="card">
-	  <h3>ΔDTC / ΔEWT (Slope)</h3>
-	  <div class="value" id="slope">--</div>
-	</div>
-
-	<div class="card">
-	  <h3>Slope Stability (σ)</h3>
-	  <div class="value" id="stability">--</div>
-	</div>
-
-	<div class="card">
-	  <h3>Window Size (Events)</h3>
-	  <div class="value" id="window">--</div>
-	</div>
-
+      <div class="grid" style="margin-top:15px;">
+	<div class="card"><h3 id="driftTitle">Clock Drift (ppm)</h3><canvas id="driftChart"></canvas></div>
+	<div class="card"><h3 id="mismatchTitle">Clock Mismatches per Interval</h3><canvas id="mismatchChart"></canvas></div>
       </div>
 
       <div class="alarm-box">
-	<h3>Correlation Alarms</h3>
+	<h3>Clock Alarms</h3>
 	<div id="alarms">Loading...</div>
       </div>
 
@@ -104,51 +108,72 @@
 
     <script>
 
-      localStorage.setItem("lastPage", window.location.pathname + window.location.search);
 
-      //  Buffer
-      const slopeBuffer = [];
-      const MAX_POINTS = 20;
+      const MAX_POINTS = 120;
+      let labels = [], driftData = [], dtcData = [], adcData = [];
+      let lastTimestamp = null;
+
+      function themeColors() {
+          const light = document.documentElement.classList.contains("light");
+          return { grid: light ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.25)", text: light ? "#222" : "#ddd",
+                   a: light ? "#065f46" : "#00ffaa", b: light ? "#b45309" : "#ffcc00" };
+      }
+
+      function makeChart(id, datasets) {
+          const c = themeColors();
+          return new Chart(document.getElementById(id), {
+              type: "line",
+              data: { labels: [], datasets: datasets.map((d, k) => ({ label: d, data: [], borderWidth: 2,
+                      pointRadius: 0, tension: 0.2, borderColor: k ? c.b : c.a })) },
+              options: { responsive: true, animation: false,
+                         scales: { x: { display: false, grid: { color: c.grid } },
+                                   y: { grid: { color: c.grid }, ticks: { color: c.text } } },
+                         plugins: { legend: { display: datasets.length > 1, labels: { color: c.text } } } }
+          });
+      }
+
+      const driftChart = makeChart("driftChart", ["drift (ppm)"]);
+      const mismatchChart = makeChart("mismatchChart", ["DTC", "ADC"]);
+      window.charts = [driftChart, mismatchChart];
 
       async function update() {
 	  try {
               const data = await fetchSTM();
+              const cfg = dqmConfig(data);
+              const st = dqmStates(data);
+              const t = data.timing || {};
+              const totals = data.run_totals || {};
 
-              const events = data.window?.events ?? 0;
-              const dtc    = data.timing?.dtc_jumps ?? 0;
+              if (checkRunChange(data.run)) { labels = []; driftData = []; dtcData = []; adcData = []; }
 
-              //  Instant slope
-              let slope = 0;
-              if (events > 0) slope = dtc / events;
+              const dtcPer = Number(t.dtc_ticks_per_ewt) || 0, adcPer = Number(t.adc_ticks_per_ewt) || 0;
+              setCard("dtcPerEwt", dtcPer ? dtcPer.toFixed(2) : "--", dtcPer ? "ok" : "warn");
+              setCardSub("dtcPerEwtSub", `expected ${cfg.dtcTicksPerEWT} ± ${cfg.dtcTolerance} per step`);
+              setCard("adcPerEwt", adcPer ? adcPer.toFixed(4) : "--", adcPer ? "ok" : "warn");
+              setCardSub("adcPerEwtSub", `expected ${cfg.adcClockTicksPerEWT} ± ${cfg.adcTolerance} per step`);
+              const drift = Number(t.clock_drift_ppm) || 0;
+              setCard("drift", drift.toFixed(2), st.drift);
+              setCardSub("driftSub", `alarm above ±${cfg.maxClockDriftPpm} ppm`);
+              setCard("dtcMismatch", t.dtc_mismatches ?? 0, st.dtc);
+              setCardSub("dtcMismatchSub", `run ${totals.dtc_mismatches ?? 0}; max |dev| ${totals.max_dtc_deviation ?? 0} ticks`);
+              setCard("adcMismatch", t.adc_mismatches ?? 0, st.adc);
+              setCardSub("adcMismatchSub", `run ${totals.adc_mismatches ?? 0}; max |dev| ${totals.max_adc_deviation ?? 0} ticks`);
+              setCard("cleanSteps", (t.clean_steps ?? 0).toLocaleString(), (t.clean_steps ?? 0) > 0 ? "ok" : "warn");
 
-              //  Buffer
-              slopeBuffer.push(slope);
-              if (slopeBuffer.length > MAX_POINTS) slopeBuffer.shift();
+              if (data.timestamp !== lastTimestamp) {
+                  lastTimestamp = data.timestamp;
+                  labels.push(new Date(data.timestamp * 1000).toLocaleTimeString());
+                  driftData.push(drift);
+                  dtcData.push(t.dtc_mismatches ?? 0);
+                  adcData.push(t.adc_mismatches ?? 0);
+                  if (labels.length > MAX_POINTS) { labels.shift(); driftData.shift(); dtcData.shift(); adcData.shift(); }
+                  driftChart.data.labels = labels; driftChart.data.datasets[0].data = driftData; driftChart.update();
+                  mismatchChart.data.labels = labels;
+                  mismatchChart.data.datasets[0].data = dtcData; mismatchChart.data.datasets[1].data = adcData;
+                  mismatchChart.update();
+              }
 
-              //  Mean + stability
-              const mean = slopeBuffer.reduce((a,b)=>a+b,0) / slopeBuffer.length;
-
-              const variance = slopeBuffer.reduce((a,b)=>a+(b-mean)*(b-mean),0) / slopeBuffer.length;
-              const sigma = Math.sqrt(variance);
-
-              //  State
-              let slopeState = "ok";
-
-              if (mean < 0 || mean > 7000) slopeState = "bad";
-              if (events === 0) slopeState = "warn";
-
-              let stabilityState = sigma > 500 ? "warn" : "ok";
-
-              //  Cards
-              setCard("slope", mean.toFixed(2), slopeState);
-              setCard("stability", sigma.toFixed(2), stabilityState);
-              setCard("window", events, events === 0 ? "warn" : "ok");
-
-              //  Alarms
-              renderAlarms("alarms", data.alarms, [
-		  "correlation_error"
-              ]);
-
+              renderAlarms("alarms", data.alarms || {}, DQM_ALARMS.clocks);
               updateBanner(data);
 
               document.getElementById("lastUpdate").textContent =
@@ -169,7 +194,7 @@
 	  lucide.createIcons();
       });
 
-      setInterval(update, 1000);
+      startPolling(update, 1000);
       update();
 
     </script>
