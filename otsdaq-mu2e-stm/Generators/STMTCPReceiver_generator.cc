@@ -181,7 +181,7 @@ void mu2e::STMTCPReceiver::receiverThread_()
 
 	std::vector<uint8_t> byte_buffer(recv_buffer_size_);
 
-	pollfd listen_pfd = {};
+	struct pollfd listen_pfd{};
 	listen_pfd.fd     = listen_fd_;
 	listen_pfd.events = POLLIN;
 
@@ -268,7 +268,7 @@ void mu2e::STMTCPReceiver::receiverThread_()
 		// Data receive loop
 		// ======================================
 
-		pollfd client_pfd = {};
+		struct pollfd client_pfd{};
 		client_pfd.fd     = client_fd_;
 		client_pfd.events = POLLIN;
 
@@ -929,7 +929,7 @@ bool mu2e::STMTCPReceiver::getNext_(artdaq::FragmentPtrs& frags)
 					TLOG(TLVL_INFO) << "[GETNEXT] --> Container with "
 					                << cont.block_count() << " inner fragments";
 				}  // end container check
-			}
+			}  // end Debug
 
 			frags.emplace_back(std::unique_ptr<artdaq::Fragment>(raw_ptr));
 			return true;

@@ -115,6 +115,10 @@ bool writeFileAtomically(std::string const& path, std::string const& content)
 	return true;
 }
 
+// Path to read json from
+std::string STMDQMJsonProducer::makeJsonPath(int ch) const
+{ return cfg_.jsonBasePath() + "stm_" + detectorName(ch) + ".json"; }
+
 // Split a JSON array of objects (the alarm log) back into its top-level entries.
 std::vector<std::string> readLogEntries(std::string const& path)
 {

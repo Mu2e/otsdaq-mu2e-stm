@@ -54,14 +54,10 @@ class EventRingBuffer
 	}
 
 	void advanceWrite(size_t n)
-	{
-		write_pos_.store((write_pos_ + n) % capacity_, std::memory_order_release);
-	}
+	{ write_pos_.store((write_pos_ + n) % capacity_, std::memory_order_release); }
 
 	void advanceRead(size_t n)
-	{
-		read_pos_.store((read_pos_ + n) % capacity_, std::memory_order_release);
-	}
+	{ read_pos_.store((read_pos_ + n) % capacity_, std::memory_order_release); }
 
 	void releaseUntil(size_t pos) { read_pos_.store(pos, std::memory_order_release); }
 
