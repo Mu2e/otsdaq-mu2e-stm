@@ -85,12 +85,14 @@ function dqmConfig(data) {
     return {
         statusInterval: num(c.status_interval_s, 0.5),
         adcSamplesPerEWT: num(c.adc_samples_per_ewt, 30000),
+        rawLengthTolerance: num(c.raw_length_tolerance, 8),
+        adcClockTicksPerEWT: num(c.adc_clock_ticks_per_ewt, 7500),
         dtcTicksPerEWT: num(c.dtc_ticks_per_ewt, 4000),
         eventWindowUs: num(c.event_window_us, 100),
-        dtcTolerance: num(c.dtc_tolerance, 2),
-        adcTolerance: num(c.adc_tolerance, 15),
+        dtcTolerance: num(c.dtc_tolerance, 1),
+        adcTolerance: num(c.adc_tolerance, 2),
         maxLostFraction: num(c.max_lost_fraction, 1e-3),
-        maxClockDriftPpm: num(c.max_clock_drift_ppm, 100),
+        maxClockDriftPpm: num(c.max_clock_drift_ppm, 10),
         minPulseRate: num(c.min_pulse_rate_hz, 1),
         maxPulseRate: num(c.max_pulse_rate_hz, 1e6)
     };
@@ -201,7 +203,7 @@ function noNewDataText(data) {
 // Status JSON layout these pages are written for; must match
 // kStatusSchemaVersion in OTSDQM/STMDQMJsonProducer_module.cc. Older producer
 // output has no schema_version (= 1).
-const STM_DQM_SCHEMA_VERSION = 2;
+const STM_DQM_SCHEMA_VERSION = 3;
 
 function isDqmOutdated(data) {
     return !!data && (Number(data.schema_version) || 1) < STM_DQM_SCHEMA_VERSION;

@@ -27,8 +27,8 @@ namespace ots
 // Live monitoring of the STM RAW headers. Every RAW header (one per 100 us event
 // window) is checked against the previous one of the same detector:
 //   * EWT continuity: gaps (missing windows), duplicates, steps backwards
-//   * clock consistency: dDTC and dADC must equal dEWT times the nominal ticks /
-//     samples per window (within a tolerance); the ADC/DTC rate ratio over an
+//   * clock consistency: dDTC and dADC must equal dEWT times the nominal DTC /
+//     ADC clock ticks per window (within a tolerance); the ADC/DTC rate ratio over an
 //     interval gives the relative clock drift in ppm
 //   * header integrity: anchor words, badData / missing flags, raw length
 //   * detector activity: pulse (PH) rate and ZS occupancy
@@ -73,24 +73,44 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		                                  300.0e6};
 		fhicl::Atom<int>    adcSamplesPerEWT{
 		    fhicl::Name("adcSamplesPerEWT"),
-		    fhicl::Comment("ADC samples per event window (300 MHz x 100 us); also the "
-		                   "expected raw length when raw samples are sent"),
+		    fhicl::Comment("Nominal ADC samples per event window (300 MHz x 100 us): the "
+		                   "nominal raw length when raw samples are sent"),
 		    30000};
+		fhicl::Atom<int> rawLengthTolerance{
+		    fhicl::Name("rawLengthTolerance"),
+		    fhicl::Comment(
+		        "Allowed |raw length - adcSamplesPerEWT| [samples]. The ADC clock is "
+		        "not locked to the DTC clock, so a window now and then holds one more "
+		        "ADC clock tick (4 samples): 30004 instead of 30000. Loose while "
+		        "commissioning; optimal 8"),
+		    400};  // optimal as of 2026-12-08: 8 (observed 30000 and 30004 only)
+		fhicl::Atom<double> adcClockTicksPerEWT{
+		    fhicl::Name("adcClockTicksPerEWT"),
+		    fhicl::Comment("ADC clock counter ticks per event window (75 MHz x 100 us: "
+		                   "the counter advances once per 4 samples)"),
+		    7500.0};
 		fhicl::Atom<double> dtcTicksPerEWT{
 		    fhicl::Name("dtcTicksPerEWT"),
 		    fhicl::Comment("DTC clock ticks per event window (40 MHz x 100 us)"),
 		    4000.0};
+		// COMMISSIONING: the four limits below (rawLengthTolerance above, dtcTolerance,
+		// adcTolerance, maxClockDriftPpm) are deliberately loose so the shifters do
+		// not get alarms while the clocks are being understood. The values measured
+		// on run 125932 subrun 121 (Cs-137 + Eu-152 source, 1.5 M windows per
+		// detector) are kept next to each default as "optimal": tighten to those
+		// once the behaviour is confirmed.
 		fhicl::Atom<int> dtcTolerance{
 		    fhicl::Name("dtcTolerance"),
 		    fhicl::Comment(
-		        "Allowed |dDTC - dEWT * dtcTicksPerEWT| per header step [ticks]"),
-		    2};
+		        "Allowed |dDTC - dEWT * dtcTicksPerEWT| per header step [ticks]; "
+		        "loose while commissioning; optimal 1"),
+		    100};  // optimal as of 2026-12-08: 1 (observed deviation 0 on every step)
 		fhicl::Atom<int> adcTolerance{
 		    fhicl::Name("adcTolerance"),
 		    fhicl::Comment(
-		        "Allowed |dADC - dEWT * adcSamplesPerEWT| per header step [samples]; "
-		        "default matches dtcTolerance (2 DTC ticks = 50 ns = 15 samples at 300 MHz)"),
-		    15};
+		        "Allowed |dADC - dEWT * adcClockTicksPerEWT| per header step [ADC clock "
+		        "ticks]; loose while commissioning; optimal 2"),
+		    100};  // optimal as of 2026-12-08: 2 (observed steps 7500 or 7501)
 
 		fhicl::Atom<double> maxLostFraction{
 		    fhicl::Name("maxLostFraction"),
@@ -100,8 +120,9 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		fhicl::Atom<double> maxClockDriftPpm{
 		    fhicl::Name("maxClockDriftPpm"),
 		    fhicl::Comment("clock_drift_error when the ADC/DTC clock rate ratio differs "
-		                   "from nominal by more than this [ppm]"),
-		    100.0};
+		                   "from nominal by more than this [ppm]; loose while "
+		                   "commissioning; optimal 10"),
+		    100.0};  // optimal as of 2026-12-08: 10 (measured +0.89 ppm, 0.85 to 0.91)
 		fhicl::Atom<double> minPulseRate{
 		    fhicl::Name("minPulseRate"),
 		    fhicl::Comment("pulse_rate_error below this PH rate per live second [Hz]; "
@@ -146,7 +167,7 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 
 		// Clock consistency
 		uint64_t dtcMismatches = 0, adcMismatches = 0;
-		int64_t maxDtcDeviation = 0, maxAdcDeviation = 0;  // |deviation|, ticks / samples
+		int64_t maxDtcDeviation = 0, maxAdcDeviation = 0;  // |deviation|, DTC / ADC clock ticks
 		uint64_t cleanSteps = 0;  // EWT advanced, DTC and ADC within tolerance
 		double   sumDEWT = 0.0, sumDDTC = 0.0, sumDADC = 0.0;  // over clean steps
 
@@ -209,7 +230,8 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 	struct Metrics
 	{
 		double seconds = 0.0, eventRate = 0.0, liveFraction = 0.0, lostFraction = 0.0;
-		double dtcTicksPerEWT = 0.0, adcSamplesPerEWT = 0.0, clockDriftPpm = 0.0;
+		double dtcTicksPerEWT = 0.0, adcTicksPerEWT = 0.0, adcSamplesPerEWT = 0.0;
+		double clockDriftPpm = 0.0;
 		double liveSeconds = 0.0, pulseRate = 0.0, pulsesPerEvent = 0.0;
 		double zsRegionsPerEvent = 0.0, zsOccupancy = 0.0, onSpillFraction = 0.0;
 	};

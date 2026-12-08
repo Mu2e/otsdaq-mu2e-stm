@@ -87,7 +87,7 @@
 
       <div class="grid">
 	<div class="card"><h3>DTC Ticks / EWT</h3><div class="value" id="dtcPerEwt">--</div><div class="sub" id="dtcPerEwtSub"></div></div>
-	<div class="card"><h3>ADC Samples / EWT</h3><div class="value" id="adcPerEwt">--</div><div class="sub" id="adcPerEwtSub"></div></div>
+	<div class="card"><h3>ADC Clock Ticks / EWT</h3><div class="value" id="adcPerEwt">--</div><div class="sub" id="adcPerEwtSub"></div></div>
 	<div class="card"><h3>ADC/DTC Clock Drift (ppm)</h3><div class="value" id="drift">--</div><div class="sub" id="driftSub"></div></div>
 	<div class="card"><h3>DTC Mismatches</h3><div class="value" id="dtcMismatch">--</div><div class="sub" id="dtcMismatchSub"></div></div>
 	<div class="card"><h3>ADC Mismatches</h3><div class="value" id="adcMismatch">--</div><div class="sub" id="adcMismatchSub"></div></div>
@@ -146,18 +146,18 @@
 
               if (checkRunChange(data.run)) { labels = []; driftData = []; dtcData = []; adcData = []; }
 
-              const dtcPer = Number(t.dtc_ticks_per_ewt) || 0, adcPer = Number(t.adc_samples_per_ewt) || 0;
+              const dtcPer = Number(t.dtc_ticks_per_ewt) || 0, adcPer = Number(t.adc_ticks_per_ewt) || 0;
               setCard("dtcPerEwt", dtcPer ? dtcPer.toFixed(2) : "--", dtcPer ? "ok" : "warn");
               setCardSub("dtcPerEwtSub", `expected ${cfg.dtcTicksPerEWT} ± ${cfg.dtcTolerance} per step`);
-              setCard("adcPerEwt", adcPer ? adcPer.toFixed(2) : "--", adcPer ? "ok" : "warn");
-              setCardSub("adcPerEwtSub", `expected ${cfg.adcSamplesPerEWT} ± ${cfg.adcTolerance} per step`);
+              setCard("adcPerEwt", adcPer ? adcPer.toFixed(4) : "--", adcPer ? "ok" : "warn");
+              setCardSub("adcPerEwtSub", `expected ${cfg.adcClockTicksPerEWT} ± ${cfg.adcTolerance} per step`);
               const drift = Number(t.clock_drift_ppm) || 0;
               setCard("drift", drift.toFixed(2), st.drift);
               setCardSub("driftSub", `alarm above ±${cfg.maxClockDriftPpm} ppm`);
               setCard("dtcMismatch", t.dtc_mismatches ?? 0, st.dtc);
               setCardSub("dtcMismatchSub", `run ${totals.dtc_mismatches ?? 0}; max |dev| ${totals.max_dtc_deviation ?? 0} ticks`);
               setCard("adcMismatch", t.adc_mismatches ?? 0, st.adc);
-              setCardSub("adcMismatchSub", `run ${totals.adc_mismatches ?? 0}; max |dev| ${totals.max_adc_deviation ?? 0} samples`);
+              setCardSub("adcMismatchSub", `run ${totals.adc_mismatches ?? 0}; max |dev| ${totals.max_adc_deviation ?? 0} ticks`);
               setCard("cleanSteps", (t.clean_steps ?? 0).toLocaleString(), (t.clean_steps ?? 0) > 0 ? "ok" : "warn");
 
               if (data.timestamp !== lastTimestamp) {

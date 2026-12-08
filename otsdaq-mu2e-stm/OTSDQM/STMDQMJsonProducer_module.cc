@@ -46,7 +46,7 @@ enum AlarmIndex : int
 	kAdcClock,         // dADC inconsistent with dEWT
 	kClockDrift,       // ADC/DTC rate ratio off nominal by more than maxClockDriftPpm
 	kDataFlag,         // badData or missing flag set by the DAQ
-	kRawLength,        // raw length neither 0 (not sent) nor adcSamplesPerEWT
+	kRawLength,        // raw length neither 0 (not sent) nor adcSamplesPerEWT +- tolerance
 	kPulseRate,        // PH rate outside [minPulseRate, maxPulseRate]
 	kTransition        // spill transition with an EWT discontinuity (disabled)
 };
@@ -63,7 +63,7 @@ constexpr size_t kMaxBufferedAlarms = 1000;
 // they were written for and warn when the producer is older. Increase it
 // whenever fields the pages read are added, renamed or removed, and update
 // STM_DQM_SCHEMA_VERSION in UserWebGUI/js/stm_dqm.js to match.
-constexpr int kStatusSchemaVersion = 2;
+constexpr int kStatusSchemaVersion = 3;
 
 // Data is stale after this many identical EWTs in a row, or this long without a new EWT.
 constexpr int    kStaleRepeats = 100;
@@ -271,6 +271,8 @@ STMDQMJsonProducer::STMDQMJsonProducer(Parameters const& p)
 	requirePositive("trendInterval", cfg_.trendInterval());
 	requirePositive("adcSampleRate", cfg_.adcSampleRate());
 	requirePositive("adcSamplesPerEWT", cfg_.adcSamplesPerEWT());
+	requireNonNegative("rawLengthTolerance", cfg_.rawLengthTolerance());
+	requirePositive("adcClockTicksPerEWT", cfg_.adcClockTicksPerEWT());
 	requirePositive("dtcTicksPerEWT", cfg_.dtcTicksPerEWT());
 	requireNonNegative("dtcTolerance", cfg_.dtcTolerance());
 	requireNonNegative("adcTolerance", cfg_.adcTolerance());
@@ -315,14 +317,20 @@ STMDQMJsonProducer::Metrics STMDQMJsonProducer::computeMetrics(Counters const& c
 
 	if(c.cleanSteps > 0 && c.sumDEWT > 0.0)
 	{
-		m.dtcTicksPerEWT   = c.sumDDTC / c.sumDEWT;
-		m.adcSamplesPerEWT = c.sumDADC / c.sumDEWT;
+		m.dtcTicksPerEWT = c.sumDDTC / c.sumDEWT;
+		m.adcTicksPerEWT = c.sumDADC / c.sumDEWT;
+		// Measured samples per window: the ADC clock counts once per
+		// adcSamplesPerEWT / adcClockTicksPerEWT (4) samples.
+		m.adcSamplesPerEWT = m.adcTicksPerEWT * samples / cfg_.adcClockTicksPerEWT();
 	}
 	// Relative rate of the ADC and DTC clocks; 0 ppm when they keep the nominal
 	// ratio. Summing over steps makes the per-step jitter cancel.
 	if(c.cleanSteps >= kMinDriftSteps && c.sumDDTC > 0.0)
 		m.clockDriftPpm =
-		    ((c.sumDADC / c.sumDDTC) / (samples / cfg_.dtcTicksPerEWT()) - 1.0) * 1.0e6;
+		    ((c.sumDADC / c.sumDDTC) /
+		         (cfg_.adcClockTicksPerEWT() / cfg_.dtcTicksPerEWT()) -
+		     1.0) *
+		    1.0e6;
 
 	// Pulse rate per live second: each received window is samples/adcSampleRate long.
 	m.liveSeconds = events * samples / cfg_.adcSampleRate();
@@ -406,6 +414,7 @@ void STMDQMJsonProducer::writeStatusJson(int                 ch,
 	    << ",\"max_adc_deviation\":" << w.maxAdcDeviation
 	    << ",\"clean_steps\":" << w.cleanSteps
 	    << ",\"dtc_ticks_per_ewt\":" << Num{m.dtcTicksPerEWT}
+	    << ",\"adc_ticks_per_ewt\":" << Num{m.adcTicksPerEWT}
 	    << ",\"adc_samples_per_ewt\":" << Num{m.adcSamplesPerEWT}
 	    << ",\"clock_drift_ppm\":" << Num{m.clockDriftPpm}
 	    << ",\"spill_transitions\":" << w.spillTransitions
@@ -449,6 +458,8 @@ void STMDQMJsonProducer::writeStatusJson(int                 ch,
 	// The configuration the alarms were evaluated with, for the pages.
 	out << "\"config\":{\"status_interval_s\":" << cfg_.statusInterval()
 	    << ",\"adc_samples_per_ewt\":" << cfg_.adcSamplesPerEWT()
+	    << ",\"raw_length_tolerance\":" << cfg_.rawLengthTolerance()
+	    << ",\"adc_clock_ticks_per_ewt\":" << cfg_.adcClockTicksPerEWT()
 	    << ",\"dtc_ticks_per_ewt\":" << cfg_.dtcTicksPerEWT() << ",\"event_window_us\":"
 	    << Num{1.0e6 * cfg_.adcSamplesPerEWT() / cfg_.adcSampleRate()}
 	    << ",\"dtc_tolerance\":" << cfg_.dtcTolerance()
@@ -604,6 +615,9 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 	const uint64_t adc     = stm.adcClock();
 	const uint16_t rawLen  = stm.rawLength();
 	const int64_t  samples = cfg_.adcSamplesPerEWT();
+	const int64_t  rawTol  = cfg_.rawLengthTolerance();
+	const bool     rawLenOk =
+	    rawLen == 0 || std::abs(static_cast<int64_t>(rawLen) - samples) <= rawTol;
 
 	o << "decoded\n";
 	o << "  anchors valid   " << jsonBool(anchors) << "\n";
@@ -630,8 +644,8 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 	if(!anchors)
 		o << "  ANCHORS BAD: counted as a header error, nothing else is read\n";
 	o << "  raw length      "
-	  << ((rawLen == 0 || rawLen == samples) ? "OK" : "MISMATCH") << " (expect 0 or "
-	  << samples << ")\n";
+	  << (rawLenOk ? "OK" : "MISMATCH") << " (expect 0 or " << samples << " +- "
+	  << rawTol << ")\n";
 	const size_t available = dataWords - headerWords;
 	o << "  sample words    " << available << " after the header"
 	  << (rawLen != 0 && available < rawLen ? "  ** fewer than raw length **" : "")
@@ -644,7 +658,8 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 		const int64_t dADC = static_cast<int64_t>(adc - s.prevADC);
 		const int64_t expDTC =
 		    std::llround(static_cast<double>(dEWT) * cfg_.dtcTicksPerEWT());
-		const int64_t expADC = dEWT * samples;
+		const int64_t expADC =
+		    std::llround(static_cast<double>(dEWT) * cfg_.adcClockTicksPerEWT());
 		o << "  vs previous     dEWT " << dEWT << (dEWT == 1 ? " (OK)" : " (not 1)")
 		  << "\n";
 		o << "                  dDTC " << dDTC << " expect " << expDTC << " +- "
@@ -657,7 +672,7 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 		  << "\n";
 		if(dDTC != 0)
 			o << "                  dADC/dDTC " << static_cast<double>(dADC) / dDTC
-			  << " expect " << static_cast<double>(samples) / cfg_.dtcTicksPerEWT()
+			  << " expect " << cfg_.adcClockTicksPerEWT() / cfg_.dtcTicksPerEWT()
 			  << "\n";
 	}
 	else
@@ -676,7 +691,9 @@ void STMDQMJsonProducer::analyze(art::Event const& event)
 	auto handle = event.getValidHandle<std::vector<artdaq::Fragment>>(cfg_.moduleTag());
 
 	const int64_t samples  = cfg_.adcSamplesPerEWT();
+	const int64_t rawTol   = cfg_.rawLengthTolerance();
 	const double  ticks    = cfg_.dtcTicksPerEWT();
+	const double  adcTicks = cfg_.adcClockTicksPerEWT();
 	const int64_t dtcTol   = cfg_.dtcTolerance();
 	const int64_t adcTol   = cfg_.adcTolerance();
 	const double  interval = cfg_.statusInterval();
@@ -755,9 +772,12 @@ void STMDQMJsonProducer::analyze(art::Event const& event)
 				w.missingFlags += stm.missing() ? 1 : 0;
 				w.rawPrescaled += stm.rawPrescaled() ? 1 : 0;
 				w.zsPrescaled += stm.zsPrescaled() ? 1 : 0;
-				// Raw length is 0 when no raw samples are sent, otherwise one full window.
+				// Raw length is 0 when no raw samples are sent, otherwise one full
+				// window: nominally adcSamplesPerEWT, one ADC clock tick (4 samples)
+				// more when the free-running ADC clock slips against the DTC clock.
 				const uint16_t rawLength = stm.rawLength();
-				if(rawLength != 0 && rawLength != samples)
+				if(rawLength != 0 &&
+				   std::abs(static_cast<int64_t>(rawLength) - samples) > rawTol)
 					++w.rawLengthErrors;
 				w.pulses += stm.phCount();
 				w.zsRegions += stm.zsRegions();
@@ -787,7 +807,9 @@ void STMDQMJsonProducer::analyze(art::Event const& event)
 						const int64_t dtcDev =
 						    dDTC - static_cast<int64_t>(
 						               std::llround(static_cast<double>(dEWT) * ticks));
-						const int64_t adcDev = dADC - dEWT * samples;
+						const int64_t adcDev =
+						    dADC - static_cast<int64_t>(std::llround(
+						               static_cast<double>(dEWT) * adcTicks));
 						const int64_t absDtc = std::abs(dtcDev);
 						const int64_t absAdc = std::abs(adcDev);
 						w.maxDtcDeviation    = std::max(w.maxDtcDeviation, absDtc);

@@ -124,7 +124,7 @@ async function update() {
         setCardSub("flagsSub", `badData / missing; run ${(r.bad_data_flags ?? 0)} / ${(r.missing_flags ?? 0)}`);
 
         setCard("rawLength", i.raw_length_errors ?? 0, st.rawLength);
-        setCardSub("rawLengthSub", `must be 0 or ${cfg.adcSamplesPerEWT}; run ${r.raw_length_errors ?? 0}`);
+        setCardSub("rawLengthSub", `must be 0 or ${cfg.adcSamplesPerEWT} ± ${cfg.rawLengthTolerance}; run ${r.raw_length_errors ?? 0}`);
 
         const pct = v => events > 0 ? (100 * (Number(v) || 0) / events).toFixed(1) + " %" : "--";
         setCard("prescale", `${pct(i.raw_prescaled)} / ${pct(i.zs_prescaled)}`, "ok");
