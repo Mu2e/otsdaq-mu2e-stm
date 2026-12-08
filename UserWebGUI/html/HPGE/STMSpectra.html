@@ -10,9 +10,12 @@
     <link href="../../css/stm_layout.css" rel="stylesheet">
     <link href="../../css/stm_dqm.css" rel="stylesheet">
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@1.4.0"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Pinned: annotation plugin 3.x is the release line for Chart.js 4. -->
+    <script src="../../js/lib/chart-4.4.1.umd.min.js"></script>
+    <script src="../../js/lib/chartjs-plugin-annotation-3.0.1.min.js"></script>
+    <script src="../../js/lib/hammer-2.0.8.min.js"></script>
+    <script src="../../js/lib/chartjs-plugin-zoom-2.2.0.min.js"></script>
+    <script src="../../js/lib/lucide-1.88.0.min.js"></script>
     <script src="../../js/stm_dqm.js"></script>
 
     <script>
@@ -23,30 +26,46 @@
           }
       })();
     </script>
+
+    <style>
+      .view-controls { display:flex; flex-wrap:wrap; align-items:center; gap:18px; }
+      .view-controls label { display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none; }
+      .view-controls input { accent-color:var(--accent); }
+      .peak-table { width:100%; border-collapse:collapse; text-align:center; font-family:Inconsolata, monospace; }
+      .peak-table th, .peak-table td { padding:8px 6px; border-bottom:1px solid var(--border); }
+      .peak-table th { font-size:12px; opacity:0.8; }
+      .hint { font-size:12px; opacity:0.7; margin-top:6px; line-height:1.4; }
+      .zoom-hint { font-size:11px; opacity:0.55; margin-top:4px; }
+      .view-controls select { padding:3px 6px; }
+      .snapshot-warning { margin:8px 0; padding:8px 12px; border-radius:6px; border-left:4px solid #ff9800;
+                          background:rgba(255,152,0,0.12); font-size:13px; }
+    </style>
   </head>
 
   <body>
 
     <div id="banner" class="banner ok">System OK</div>
 
+    <!-- Detector labels/links are set from getDetector(), so this one file
+         serves as html/HPGE/STMSpectra.html and html/LABR/STMSpectra.html. -->
     <div class="sidebar">
-      <h2>HPGe DQM</h2>
+      <h2 id="sidebarTitle">HPGe DQM</h2>
 
       <div class="nav">
         <div id="themeToggle" class="theme-toggle" onclick="toggleTheme()">
-          <i data-lucide="moon"></i><span>Dark Mode</span>
+          <i id="themeIcon" data-lucide="moon"></i><span id="themeText">Dark Mode</span>
         </div>
 
         <div id="soundToggle" class="theme-toggle" onclick="toggleMute()">
-          <i data-lucide="volume-2"></i><span>Sound ON</span>
+          <i id="soundIcon" data-lucide="volume-2"></i><span id="soundText">Sound ON</span>
         </div>
 
         <a class="home-link" href="../STMMain.html">
           <i data-lucide="home"></i> Home
         </a>
 
-        <a href="../STMLABR.html">
-          <i data-lucide="repeat"></i> Switch to LaBr
+        <a id="switchDetector" href="../STMLABR.html">
+          <i data-lucide="repeat"></i> <span id="switchDetectorText">Switch to LaBr</span>
         </a>
 
         <a href="STMOverview.html">Overview</a>
@@ -58,7 +77,10 @@
 
         <div class="sec-label">SPECTRA</div>
         <a class="active" href="STMSpectra.html">
-          <i data-lucide="activity"></i> Spectrum
+          Spectrum
+        </a>
+        <a href="STMNorm.html">
+          Normalization
         </a>
       </div>
     </div>
@@ -67,46 +89,86 @@
 
       <h1>Spectrum</h1>
 
-      <div id="lastUpdate" style="opacity:0.6; font-size:12px;">Updating...</div>
+      <div id="snapshotInfo" style="opacity:0.6; font-size:12px;">Waiting for completed subrun...</div>
+      <div id="snapshotWarning" class="snapshot-warning" style="display:none;"></div>
 
       <div class="card">
         <h3>Calibration</h3>
         <div id="calibText">Loading...</div>
       </div>
 
-      <div class="card">
-        <button onclick="toggleLog()">Toggle Log Scale</button>
-        <button onclick="toggleFFTLog()">Toggle FFT Log Scale</button>
+      <div class="card view-controls">
+        <span>Snapshot:</span>
+        <label>Run <select id="pickRun" title="Run to show; Latest (live) follows new subruns"></select></label>
+        <label>Subrun <select id="pickSubrun" title="Completed subrun of that run"></select></label>
+        <button type="button" id="pickLatest" title="Back to the latest snapshot, updating live">Latest</button>
+        <span style="margin-left:12px;">Show:</span>
+        <label><input type="radio" name="view" value="run" checked> Run (cumulative)</label>
+        <label><input type="radio" name="view" value="subrun"> That subrun only</label>
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
         <div class="card">
-	  <h3>Spectrum</h3>
-          <canvas id="spectrumChart"></canvas></div>
+          <div class="card-head">
+            <h3>Spectrum</h3>
+            <div><button type="button" onclick="chart.resetZoom()">Reset Zoom</button>
+              <button type="button" onclick="toggleLog()">Toggle Log Scale</button>
+              <button type="button" onclick="savePng(chart, 'spectrum')">PNG</button>
+              <button type="button" onclick="saveSpectrumCsv()">CSV</button></div>
+          </div>
+          <canvas id="spectrumChart"></canvas>
+          <div class="zoom-hint" data-zoom-hint></div>
+          <div class="hint" id="modelHint">Dashed: fit model.</div>
+        </div>
         <div class="card">
-	  <h3>Calibration Fit</h3>
-          <canvas id="calibChart"></canvas></div>
+          <div class="card-head">
+            <h3>Calibration Check</h3>
+            <div><button type="button" onclick="savePng(calibChart, 'calibration')">PNG</button></div>
+          </div>
+          <canvas id="calibChart"></canvas>
+          <div class="hint">Line: fixed source calibration. Points: measured centroids of the fitted lines (beam or source, per the producer's mode; only lines that were found).</div>
+        </div>
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px; margin-top:15px;">
         <div class="card">
-	  <h3>Residuals vs ADC Counts</h3>
-          <canvas id="residualChart"></canvas></div>
+          <div class="card-head">
+            <h3>Residuals vs ADC Counts</h3>
+            <div><button type="button" onclick="residualChart.resetZoom()">Reset Zoom</button>
+              <button type="button" onclick="savePng(residualChart, 'residuals')">PNG</button></div>
+          </div>
+          <canvas id="residualChart"></canvas>
+          <div class="zoom-hint" data-zoom-hint></div>
+        </div>
         <div class="card">
-	  <h3>FFT of Residuals</h3>
-          <canvas id="fftChart"></canvas></div>
+          <div class="card-head">
+            <h3>FFT of Residuals</h3>
+            <div><button type="button" onclick="fftChart.resetZoom()">Reset Zoom</button>
+              <button type="button" onclick="toggleFFTLog()">Toggle Log Scale</button>
+              <button type="button" onclick="savePng(fftChart, 'fft')">PNG</button></div>
+          </div>
+          <canvas id="fftChart"></canvas>
+          <div class="zoom-hint" data-zoom-hint></div>
+        </div>
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
-	<div class="card">
-	  <h3>Residual Distribution</h3>
-	  <canvas id="resHistChart"></canvas>
-	</div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Residual Distribution</h3>
+            <div><button type="button" onclick="savePng(resHistChart, 'residual_distribution')">PNG</button></div>
+          </div>
+          <canvas id="resHistChart"></canvas>
+        </div>
 
-	<div class="card">
-	  <h3>Resolution vs Energy</h3>
-	  <canvas id="resChart"></canvas>
-	</div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Resolution vs Energy</h3>
+            <div><button type="button" onclick="savePng(resChart, 'resolution')">PNG</button></div>
+          </div>
+          <canvas id="resChart"></canvas>
+          <div class="hint" id="resolutionHint">Configured resolution model (FCL). Peak widths are fixed to it in the fit, not measured.</div>
+        </div>
       </div>
 
       <div class="card">
@@ -117,349 +179,438 @@
     </div>
 
     <script>
+      // Registering is harmless if the UMD build already registered itself.
+      if (window["chartjs-plugin-annotation"]) Chart.register(window["chartjs-plugin-annotation"]);
 
+      const DETECTOR = getDetector();
+      const POLL_MS = 2000;
       let chart, calibChart, resChart, residualChart, fftChart, resHistChart;
+      let latestSnapshot = null;
+      let lastSnapshotKey = null;
+      let polling = false;
+      let refreshAgain = false;      // a picker change arrived during a poll
+      let liveData = null;           // last main DQM status (for the old-snapshot warning)
+      let historyEntries = null;     // run_<R>/history.jsonl of the shown run (subrun spacing)
+      let historyRun = null;
+      let pollCount = 0;
 
       function getColors() {
           const light = document.documentElement.classList.contains("light");
           return {
               text: light ? "#111" : "#eee",
-              grid: light ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.2)"
+              grid: light ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.2)",
+              accent: "#00e5ff",
+              secondary: "#ffcc00",
+              model: light ? "#c2410c" : "#ff9f43"
           };
+      }
+
+      function fmt(value, digits=2) {
+          const n = Number(value);
+          if (value === null || value === undefined || !Number.isFinite(n)) return "--";
+          if (Math.abs(n) >= 1e6 || (Math.abs(n) > 0 && Math.abs(n) < 1e-3)) return n.toExponential(digits);
+          return n.toLocaleString(undefined, {maximumFractionDigits:digits});
+      }
+
+      function axis(c, title, extra = {}) {
+          return {title:{display:true, text:title, color:c.text}, ticks:{color:c.text}, grid:{color:c.grid}, ...extra};
       }
 
       function computeMovingAverage(data, window) {
           const out = new Array(data.length).fill(null);
           const half = Math.floor(window/2);
-
           for (let i = 0; i < data.length; i++) {
               let sum = 0, count = 0;
               for (let j = i-half; j <= i+half; j++) {
-                  if (j<0 || j>=data.length) continue;
+                  if (j < 0 || j >= data.length) continue;
                   sum += data[j];
                   count++;
               }
-              if (count>0) out[i]=sum/count;
+              if (count > 0) out[i] = sum/count;
           }
           return out;
       }
 
       function makeCharts() {
           const c = getColors();
+          const lineOpts = {animation:false, parsing:false, normalized:true,
+                            interaction:{mode:"nearest", axis:"x", intersect:false}};
 
-	  chart = new Chart(document.getElementById("spectrumChart"), {
-	      type: 'line',
-	      data: { labels: [], datasets: [{data:[],pointRadius:0},{data:[],pointRadius:0}]},
-	      options: {
-		  animation:false,
-		  scales:{
-		      x:{title:{display:true,text:"ADC Counts",color:c.text},ticks:{color:c.text},grid:{color:c.grid}},
-		      y:{title:{display:true,text:"Counts",color:c.text},ticks:{color:c.text},grid:{color:c.grid}}
-		  },
-		  plugins:{ legend:{display:false} }
-	      }
-	  });
+          chart = new Chart(document.getElementById("spectrumChart"), {
+              type: "line",
+              data: {datasets: [
+                  {label:"Data", data:[], pointRadius:0, borderWidth:1, borderColor:c.accent, stepped:"middle"},
+                  {label:"Fit model", data:[], pointRadius:0, borderWidth:1.5, borderColor:c.model, borderDash:[6,3]}
+              ]},
+              options: {
+                  ...lineOpts,
+                  scales: {
+                      x: axis(c, "ADC Counts", {type:"linear"}),
+                      y: axis(c, "Counts / bin", {type:"logarithmic"})  // log by default; FFT stays linear
+                  },
+                  plugins: {
+                      legend: {display:false},
+                      tooltip: {callbacks: {title: items => {
+                          const cal = stmCalibration(currentSpectrum());
+                          const x = items[0]?.parsed.x;
+                          return cal ? `${fmt(x,0)} ADC (${fmt(cal.a * x + cal.b, 1)} keV)` : `${fmt(x,0)} ADC`;
+                      }}}
+                  }
+              }
+          });
 
-	  calibChart = new Chart(document.getElementById("calibChart"), {
-	      type:'scatter',
-	      data:{datasets:[{data:[]},{type:'line',data:[],pointRadius:0}]},
-	      options:{
-		  animation:false,
-		  scales:{
-		      x:{title:{display:true,text:"ADC Counts",color:c.text},ticks:{color:c.text},grid:{color:c.grid}},
-		      y:{title:{display:true,text:"Energy (keV)",color:c.text},ticks:{color:c.text},grid:{color:c.grid}}
-		  },
-		  plugins:{ legend:{display:false} }
-	      }
-	  });
+          calibChart = new Chart(document.getElementById("calibChart"), {
+              type: "scatter",
+              data: {datasets: [
+                  {label:"Measured centroids", data:[], borderColor:c.secondary, backgroundColor:c.secondary, pointRadius:5},
+                  {type:"line", label:"Source calibration", data:[], pointRadius:0, borderColor:c.accent, borderWidth:1.5}
+              ]},
+              options: {
+                  animation:false,
+                  scales: {
+                      x: axis(c, "ADC Counts", {type:"linear"}),
+                      y: axis(c, "Energy (keV)")
+                  },
+                  plugins: {legend: {display:false}}
+              }
+          });
 
-	  residualChart = new Chart(document.getElementById("residualChart"), {
-	      type:'line',
-	      data:{labels:[],datasets:[{data:[],borderColor:"#00e5ff"},{data:[],borderColor:"#ffcc00"}]},
-	      options:{
-		  animation:false,
-		  scales:{
-		      x:{title:{display:true,text:"ADC Counts",color:c.text},ticks:{color:c.text},grid:{color:c.grid}},
-		      y:{title:{display:true,text:"Normalized Residual (σ)",color:c.text},ticks:{color:c.text},grid:{color:c.grid}}
-		  },
-		  plugins:{
-		      legend:{display:false},
-		      annotation:{
-			  annotations:{
-			      line0:{type:'line',yMin:0,yMax:0,borderDash:[5,5]},
-			      lineUp:{type:'line',yMin:3,yMax:3,borderColor:'#ff4444'},
-			      lineDown:{type:'line',yMin:-3,yMax:-3,borderColor:'#ff4444'}
-			  }
-		      }
-		  }
-	      }
-	  });
+          residualChart = new Chart(document.getElementById("residualChart"), {
+              type: "line",
+              data: {datasets: [
+                  {data:[], borderColor:c.accent, pointRadius:0, borderWidth:1},
+                  {data:[], borderColor:c.secondary, pointRadius:0, borderWidth:2}
+              ]},
+              options: {
+                  ...lineOpts,
+                  scales: {
+                      x: axis(c, "ADC Counts", {type:"linear"}),
+                      y: axis(c, "Normalized Residual (σ)")
+                  },
+                  plugins: {
+                      legend: {display:false},
+                      annotation: {annotations: {
+                          line0: {type:"line", yMin:0, yMax:0, borderColor:c.grid, borderDash:[5,5]},
+                          lineUp: {type:"line", yMin:3, yMax:3, borderColor:"#ff4444"},
+                          lineDown: {type:"line", yMin:-3, yMax:-3, borderColor:"#ff4444"}
+                      }}
+                  }
+              }
+          });
 
-	  fftChart = new Chart(document.getElementById("fftChart"), {
-	      type:'line',
-	      data:{labels:[],datasets:[{data:[]}]},
-	      options:{
-		  animation:false,
-		  scales:{
-		      x:{title:{display:true,text:"Frequency (1 / ADC bins)",color:c.text},ticks:{color:c.text},grid:{color:c.grid}},
-		      y:{title:{display:true,text:"Power (arb. units)",color:c.text},ticks:{color:c.text},grid:{color:c.grid}}
-		  },
-		  plugins:{ legend:{display:false} }
-	      }
-	  });
+          fftChart = new Chart(document.getElementById("fftChart"), {
+              type: "line",
+              data: {datasets: [{data:[], borderColor:c.accent, pointRadius:0, borderWidth:1}]},
+              options: {
+                  ...lineOpts,
+                  scales: {
+                      x: axis(c, "Frequency (cycles / bin)", {type:"linear"}),
+                      y: axis(c, "Power (arb. units)", {type:"linear"})
+                  },
+                  plugins: {legend: {display:false}}
+              }
+          });
 
-	  resHistChart = new Chart(document.getElementById("resHistChart"), {
-	      type: 'bar',
-	      data: {
-		  labels: [],
-		  datasets: [
-		      {
-			  type: 'bar',
-			  data: [],
-			  backgroundColor: "#00e5ff"
-		      },
-		      {
-			  type: 'line',
-			  data: [],
-			  borderColor: "#ffcc00",
-			  borderWidth: 2,
-			  pointRadius: 0,
-			  fill: false
-		      }
-		  ]
-	      },
-	      options: {
-		  animation: false,
-		  scales: {
-		      x: {
-			  title: { display: true, text: "Residual (σ)", color: c.text },
-			  ticks: { color: c.text },
-			  grid: { color: c.grid }
-		      },
-		      y: {
-			  title: { display: true, text: "Counts", color: c.text },
-			  ticks: { color: c.text },
-			  grid: { color: c.grid }
-		      }
-		  },
-		  plugins: { legend: { display: false } }
-	      }
-	  });
+          resHistChart = new Chart(document.getElementById("resHistChart"), {
+              type: "bar",
+              data: {labels:[], datasets: [
+                  {type:"bar", data:[], backgroundColor:c.accent},
+                  {type:"line", data:[], borderColor:c.secondary, borderWidth:2, pointRadius:0, fill:false}
+              ]},
+              options: {
+                  animation:false,
+                  scales: {
+                      x: axis(c, "Residual (σ)"),
+                      y: axis(c, "Bins")
+                  },
+                  plugins: {legend: {display:false}}
+              }
+          });
 
-	  resChart = new Chart(document.getElementById("resChart"), {
-	      type:'scatter',
-	      data:{datasets:[{data:[]},{type:'line',data:[]}]},
-	      options:{
-		  animation:false,
-		  scales:{
-		      x:{title:{display:true,text:"Energy (keV)",color:c.text},ticks:{color:c.text},grid:{color:c.grid}},
-		      y:{title:{display:true,text:"Resolution (%)",color:c.text},ticks:{color:c.text},grid:{color:c.grid}}
-		  },
-		  plugins:{ legend:{display:false} }
-	      }
-	  });
-      }
+          resChart = new Chart(document.getElementById("resChart"), {
+              type: "scatter",
+              data: {datasets: [
+                  {label:"Fitted lines", data:[], borderColor:c.secondary, backgroundColor:c.secondary, pointRadius:5},
+                  {type:"line", label:"Resolution model", data:[], pointRadius:0, borderColor:c.accent, borderWidth:1.5}
+              ]},
+              options: {
+                  animation:false,
+                  scales: {
+                      x: axis(c, "Energy (keV)", {type:"linear"}),
+                      y: axis(c, "FWHM (%)")
+                  },
+                  plugins: {legend: {display:false}}
+              }
+          });
 
+          // stm_dqm.js toggleTheme() recolours these through applyThemeToChart().
+          window.charts = [chart, calibChart, residualChart, fftChart, resHistChart, resChart];
 
-      function gaussian(x,m,s,a){
-	  return a*Math.exp(-0.5*((x-m)/s)**2);
-      }
-
-      function gaussianCurve(labels, totalCounts, binWidth) {
-
-	  return labels.map(x => {
-	      const val = parseFloat(x);
-
-	      const pdf = Math.exp(-0.5 * val * val) / Math.sqrt(2 * Math.PI);
-
-	      // Scale to histogram counts
-	      return pdf * totalCounts * binWidth;
-	  });
+          // Zoom/pan on the ADC plots; log/linear as last chosen in this browser
+          // (spectrum: log by default, FFT: linear by default).
+          [chart, residualChart, fftChart].forEach(enableChartZoom);
+          document.querySelectorAll("[data-zoom-hint]").forEach(el => el.textContent = STM_ZOOM_HINT);
+          setChartLogY(chart, "spectra.spectrum", getStmSetting("log.spectra.spectrum", true));
+          setChartLogY(fftChart, "spectra.fft", getStmSetting("log.spectra.fft", false));
       }
 
       function buildResidualHistogram(residuals, nbins = 60, min = -5, max = 5) {
-
-	  const hist = new Array(nbins).fill(0);
-	  const width = (max - min) / nbins;
-
-	  residuals.forEach(r => {
-              if (!isFinite(r)) return;
-              if (r < min || r >= max) return;
-
+          const hist = new Array(nbins).fill(0);
+          const width = (max - min) / nbins;
+          residuals.forEach(r => {
+              if (!Number.isFinite(r) || r < min || r >= max) return;
               const bin = Math.floor((r - min) / width);
-              if (bin >= 0 && bin < nbins)
-		  hist[bin]++;
-	  });
+              if (bin >= 0 && bin < nbins) hist[bin]++;
+          });
+          const centres = [];
+          for (let i = 0; i < nbins; i++) centres.push(min + (i + 0.5) * width);
+          return {hist, centres, width};
+      }
 
-	  const labels = [];
-	  for (let i = 0; i < nbins; i++) {
-	      const x = min + (i + 0.5) * width;
-              labels.push(x.toFixed(2));
-	  }
+      function currentView() {
+          return document.querySelector('input[name="view"]:checked')?.value === "subrun" ? "subrun" : "run";
+      }
 
-	  return { hist, labels };
+      function currentSpectrum() {
+          return latestSnapshot?.spectrum?.[currentView()] || null;
+      }
+
+      function render() {
+          const snapshot = latestSnapshot;
+          const spec = currentSpectrum();
+          if (!snapshot || !spec || !Array.isArray(spec.histogram)) return;
+
+          const view = currentView();
+          const hist = spec.histogram.map(v => Number(v) || 0);
+          const w = Number(spec.adc_per_bin) || 1;
+          const xAt = i => (i + 0.5) * w;
+          const cal = stmCalibration(spec);
+          const peaks = Array.isArray(spec.peaks) ? spec.peaks : [];
+
+          // ADC plots span exactly the histogram range (kept while zoomed in)
+          const adcMax = Number(spec.adc_max) || hist.length * w;
+          setChartXRange(chart, 0, adcMax);
+          setChartXRange(residualChart, 0, adcMax);
+          calibChart.options.scales.x.min = 0;
+          calibChart.options.scales.x.max = adcMax;
+
+          // Spectrum + fit model
+          chart.data.datasets[0].data = hist.map((y, i) => ({x:xAt(i), y}));
+          const model = stmFitModel(spec);
+          chart.data.datasets[1].data = model ? model.map((y, i) => ({x:xAt(i), y})) : [];
+          chart.update("none");
+
+          // Calibration check: fixed line vs measured centroids
+          calibChart.data.datasets[0].data = peaks
+              .filter(p => p.found && Number.isFinite(Number(p.mean)))
+              .map(p => ({x:Number(p.mean), y:Number(p.energy)}));
+          calibChart.data.datasets[1].data = cal ?
+              [{x:0, y:cal.b}, {x:adcMax, y:cal.a * adcMax + cal.b}] : [];
+          calibChart.update("none");
+
+          // Residuals + moving average
+          const residuals = (spec.residuals || []).map(Number);
+          residualChart.data.datasets[0].data = residuals.map((y, i) => ({x:xAt(i), y}));
+          residualChart.data.datasets[1].data =
+              computeMovingAverage(residuals, 25).map((y, i) => ({x:xAt(i), y}));
+          residualChart.update("none");
+
+          // FFT: entry k is frequency k / N cycles per bin
+          const fft = (spec.fft_power || []).map(Number);
+          const nBins = hist.length || 1;
+          fftChart.data.datasets[0].data = fft.map((y, k) => ({x:k / nBins, y}));
+          fftChart.update("none");
+
+          // Residual distribution with the expected N(0,1)
+          const h = buildResidualHistogram(residuals);
+          const total = h.hist.reduce((a, b) => a + b, 0);
+          resHistChart.data.labels = h.centres.map(x => x.toFixed(2));
+          resHistChart.data.datasets[0].data = h.hist;
+          resHistChart.data.datasets[1].data = h.centres.map(x =>
+              Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI) * total * h.width);
+          resHistChart.update("none");
+
+          // Resolution model curve, with the fitted line energies (beam or source) marked
+          const curve = [];
+          for (let E = 50; E <= 3000; E += 25) curve.push({x:E, y:100 * stmFwhmKeV(spec, E) / E});
+          resChart.data.datasets[1].data = curve;
+          resChart.data.datasets[0].data = peaks.map(p => {
+              const E = Number(p.energy);
+              return {x:E, y:100 * stmFwhmKeV(spec, E) / E};
+          });
+          resChart.update("none");
+
+          // One-line legend for the dashed model, per the producer's mode
+          document.getElementById("modelHint").textContent =
+              spec.background_fit?.model === "none"
+                ? "Dashed: fit model, shown only around each source line. Residuals = (data − fit) / √fit."
+                : "Dashed: fit model (continuum + peaks). Residuals = (data − fit) / √fit.";
+
+          // Calibration text
+          const calInfo = spec.calibration || {};
+          document.getElementById("calibText").textContent =
+              (cal ? `E = ${cal.a.toFixed(4)} × ADC + ${cal.b.toFixed(2)} keV` : "Calibration unavailable") +
+              `   |   status: ${calInfo.status || "--"}` +
+              `   |   spectrum χ²/ndf = ${fmt(spec.chi2_ndf, 3)}` +
+              (spec.background_fit?.model === "none" ? `   |   no global background (source)`
+                : `   |   background χ²/ndf = ${fmt(spec.background_fit?.chi2_ndf, 3)}`) +
+              `   |   ${view === "run" ? "run " + snapshot.run + " (cumulative)" :
+                                         "run " + snapshot.run + ", subrun " + snapshot.subrun}`;
+
+          // Peak table
+          let html = `<table class="peak-table"><thead><tr>
+              <th>Name</th><th>Energy (keV)</th><th>Status</th><th>Mean (ADC)</th>
+              <th>Measured E (keV)</th><th>Shift (keV)</th><th>FWHM (keV, model)</th>
+              <th>Area</th><th>Height</th><th>Fit χ²/ndf</th><th>Local bg χ²/ndf</th></tr></thead><tbody>`;
+          for (const p of peaks) {
+              const found = !!p.found;
+              const mean = Number(p.mean), err = Number(p.centroid_error_adc);
+              const measuredE = (found && cal) ? cal.a * mean + cal.b : NaN;
+              html += `<tr>
+                  <td><b>${escapeHtml(p.name)}</b></td>
+                  <td>${fmt(p.energy, 1)}</td>
+                  <td>${escapeHtml(p.status || "--")}</td>
+                  <td>${found ? fmt(mean, 2) + (Number.isFinite(err) && err > 0 ? " ± " + fmt(err, 2) : "") : "--"}</td>
+                  <td>${found ? fmt(measuredE, 2) : "--"}</td>
+                  <td>${found ? (measuredE - Number(p.energy)).toFixed(2) : "--"}</td>
+                  <td>${fmt(stmFwhmKeV(spec, Number(p.energy)), 2)}</td>
+                  <td>${found ? fmt(p.area, 0) : "--"}</td>
+                  <td>${found ? fmt(p.height, 0) : "--"}</td>
+                  <td>${found ? fmt(p.fit_chi2_ndf, 2) : "--"}</td>
+                  <td>${p.local_background?.valid ? fmt(p.local_background.chi2_ndf, 2) : "--"}</td>
+                </tr>`;
+          }
+          html += "</tbody></table>";
+          document.getElementById("peakTable").innerHTML = html;
+      }
+
+      function updateSnapshotInfo(extra) {
+          const el = document.getElementById("snapshotInfo");
+          if (!latestSnapshot) {
+              el.textContent = extra || (snapshotPicker.isLive() ? "Waiting for completed subrun..." : "Loading snapshot...");
+              return;
+          }
+          const ts = Number(latestSnapshot.timestamp);
+          const written = Number.isFinite(ts) ? new Date(ts * 1000) : null;
+          const ageMin = written ? (Date.now() - written.getTime()) / 60000 : null;
+          el.textContent =
+              (snapshotPicker.isLive()
+                  ? `Spectrum from completed subrun: run ${latestSnapshot.run}, subrun ${latestSnapshot.subrun}`
+                  : `Showing earlier snapshot: run ${latestSnapshot.run}, subrun ${latestSnapshot.subrun} (not live; "Latest" to follow new subruns)`) +
+              (written ? `, written ${written.toLocaleString()} (${fmt(ageMin, 1)} min ago)` : "") +
+              (snapshotPicker.isLive() ? `. Updates once per subrun. Checked ${new Date().toLocaleTimeString()}.` : ".") +
+              (extra ? " " + extra : "");
+      }
+
+      // History of the shown run, used only for the usual subrun spacing.
+      async function loadHistoryFor(run) {
+          if (historyRun === run) return;
+          historyRun = run;
+          historyEntries = await fetchRunHistory(run, DETECTOR).catch(() => null);
+      }
+
+      async function loadSnapshot() {
+          if (snapshotPicker.isLive()) {
+              const update = await fetchNormalizationSnapshot(lastSnapshotKey, DETECTOR);
+              if (!update) return;
+              latestSnapshot = update.snapshot;
+              lastSnapshotKey = update.key;
+          } else {
+              const key = `${snapshotPicker.run}:${snapshotPicker.subrun}`;
+              if (key === lastSnapshotKey || snapshotPicker.subrun === null) return;
+              latestSnapshot = await fetchSnapshot(snapshotPicker.run, snapshotPicker.subrun, DETECTOR);
+              lastSnapshotKey = key;
+          }
+          render();
       }
 
       async function updateAll() {
+          if (polling) { refreshAgain = true; return; }  // never let slow requests pile up
+          polling = true;
+          try {
+              // Banner/alarms still come from the main DQM JSON; a failure there
+              // must not stop the spectrum from updating.
+              try {
+                  const data = await fetchSTM();
+                  if (data && typeof data === "object") { liveData = data; updateBanner(data); }
+              } catch (err) {
+                  console.warn("STMSpectra: main DQM JSON unavailable:", err);
+              }
 
-	  const data = await fetchSTM();
-	  updateBanner(data);
+              // Refresh the run/subrun lists now and then (new subruns appear)
+              if (pollCount++ % 15 === 0) await snapshotPicker.refreshIndex();
 
-	  const spec = data.spectrum;
-	  if (!spec) return;
+              try {
+                  await loadSnapshot();
+                  updateSnapshotInfo();
+              } catch (err) {
+                  console.error("STMSpectra update failed:", err);
+                  updateSnapshotInfo("Spectrum update failed: " + (err.message || err));
+              }
 
-	  const hist = spec.histogram;
-	  const adcPerBin = spec.adc_per_bin;
+              if (latestSnapshot) await loadHistoryFor(latestSnapshot.run);
+              showSnapshotWarning(snapshotPicker.isLive()
+                  ? snapshotStaleWarning(latestSnapshot, liveData, historyEntries) : "");
+          } finally {
+              polling = false;
+              if (refreshAgain) { refreshAgain = false; updateAll(); }
+          }
+      }
 
-	  const bins = hist.map(
-	      (_, i) => i * adcPerBin
-	  );
+      function toggleLog() {
+          toggleChartLogY(chart, "spectra.spectrum");
+      }
 
-	  chart.data.labels = bins;
-	  chart.data.datasets[0].data = hist;
+      function toggleFFTLog() {
+          toggleChartLogY(fftChart, "spectra.fft");
+      }
 
-	  const fit = new Array(hist.length).fill(0);
-	  spec.peaks.forEach(p => {
-	      const meanBin = p.mean / spec.adc_per_bin;
-	      const sigmaBin = p.sigma / spec.adc_per_bin;
-	      const amp = p.height || hist[Math.round(meanBin)] || 1;
-	      for (let x = Math.round(meanBin - 60);
-		   x < Math.round(meanBin + 60);
-		   ++x) {
-		  if (x < 0 || x >= hist.length) continue;
-		  fit[x] += gaussian(x, meanBin, sigmaBin, amp);
-	      }
-	  });
+      // ----- Save plots / data -----
+      function fileStem() {
+          const snap = latestSnapshot;
+          return `stm_${DETECTOR}` + (snap ? `_run${snap.run}_subrun${snap.subrun}` : "") + `_${currentView()}`;
+      }
 
-	  chart.data.datasets[1].data = fit;
-	  chart.update();
+      function savePng(c, name) {
+          downloadChartPng(c, `${fileStem()}_${name}.png`);
+      }
 
-	  calibChart.data.datasets[0].data =
-	      spec.peaks.map(p=>({x:p.mean,y:p.energy}));
-
-	  const calibMax = spec.adc_max;
-	  calibChart.data.datasets[1].data = Array.from({length:201}, (_,i) => {
-              const x = i * calibMax / 200;
-              return {x,y: spec.calibration.a * x + spec.calibration.b};
-	  });
-
-          calibChart.update();
-
-          //  Residuals + moving average
-          residualChart.data.labels = bins;
-          residualChart.data.datasets[0].data = spec.residuals;
-
-          const smooth = computeMovingAverage(spec.residuals, 25);
-          residualChart.data.datasets[1].data = smooth;
-
-          residualChart.update();
-
-          //  FFT
-          const fftBins = spec.fft_power.map((_,i)=>i);
-          fftChart.data.labels = fftBins;
-          fftChart.data.datasets[0].data = spec.fft_power;
-          fftChart.update();
-
-          //  Standard Residuals
-          const h = buildResidualHistogram(spec.residuals);
-
-	  resHistChart.data.labels = h.labels;
-	  resHistChart.data.datasets[0].data = h.hist;
-
-	  //  Gaussian overlay
-	  const total = h.hist.reduce((a,b)=>a+b,0);
-	  const xs = h.labels.map(x => parseFloat(x));
-	  const binWidth = xs[1] - xs[0];
-
-	  resHistChart.data.datasets[1].data =
-	      gaussianCurve(h.labels, total, binWidth);
-
-	  resHistChart.update();
-
-          //  Resolution
-          const pts = spec.peaks.map(p=>{
-              const a = spec.calibration.a;
-              const sigmaE = a * p.sigma;
-              const R = 2.355 * sigmaE / p.energy * 100;
-              return {x:p.energy,y:R};
+      function saveSpectrumCsv() {
+          const spec = currentSpectrum();
+          if (!spec || !Array.isArray(spec.histogram)) return;
+          const w = Number(spec.adc_per_bin) || 1;
+          const cal = stmCalibration(spec);
+          const model = stmFitModel(spec);
+          const rows = spec.histogram.map((counts, i) => {
+              const adc = (i + 0.5) * w;
+              return [i, adc, cal ? (cal.a * adc + cal.b).toFixed(3) : "", Number(counts) || 0,
+                      model ? Number(model[i]).toFixed(4) : ""];
           });
-
-          resChart.data.datasets[0].data = pts;
-
-          const A = spec.resolution?.A || 0;
-          const B = spec.resolution?.B || 0;
-
-          const curve=[];
-          for(let E=100;E<1500;E+=20){
-	      curve.push({x:E,y:Math.sqrt((A*A)/E + (B*B))});
-	  }
-
-	  resChart.data.datasets[1].data = curve;
-	  resChart.update();
-
-	  const chi2ndf = spec.chi2_ndf ?? spec.calibration?.chi2_ndf ?? 0;
-
-	  document.getElementById("calibText").textContent =
-	      `E = ${spec.calibration.a.toFixed(4)} * ADC + ${spec.calibration.b.toFixed(2)}   |   χ²/ndf = ${chi2ndf.toFixed(3)}`;
-
-	  let html = `
-<table style="width:100%; border-collapse:collapse; text-align:center;">
-  <thead>
-    <tr>
-      <th>Name</th>
-      <th>Energy (keV)</th>
-      <th>Mean (ADC)</th>
-      <th>Resolution (%)</th>
-      <th>Rate (Hz)</th>
-    </tr>
-  </thead>
-  <tbody>
-`;
-
-	  spec.peaks.forEach(p => {
-
-	      const res = (2.355 * p.sigma / p.mean * 100).toFixed(2);
-	      const rate = (p.rate ?? 0).toFixed(2);
-
-	      html += `
-    <tr>
-      <td><b>${p.name}</b></td>
-      <td>${p.energy}</td>
-      <td>${p.mean.toFixed(1)}</td>
-      <td>${res}</td>
-      <td>${rate}</td>
-    </tr>
-  `;
-	  });
-
-	  html += `</tbody></table>`;
-
-	  document.getElementById("peakTable").innerHTML = html;
-
-          updateTimestamp();
+          downloadCsvRows(`${fileStem()}_spectrum.csv`, ["bin", "adc_centre", "energy_keV", "counts", "fit_model"], rows);
       }
 
-      function toggleLog(){
-          const y=chart.options.scales?.y;
-          if (!y) return;
-          y.type = y.type==="logarithmic" ? "linear":"logarithmic";
-          chart.update();
+      function setDetectorLabels() {
+          const labr = DETECTOR === "labr";
+          document.getElementById("sidebarTitle").textContent = labr ? "LaBr DQM" : "HPGe DQM";
+          document.getElementById("switchDetector").setAttribute("href", labr ? "../STMHPGE.html" : "../STMLABR.html");
+          document.getElementById("switchDetectorText").textContent = labr ? "Switch to HPGe" : "Switch to LaBr";
       }
 
-      function toggleFFTLog(){
-          const y=fftChart.options.scales.y;
-          y.type = y.type==="logarithmic" ? "linear":"logarithmic";
-          fftChart.update();
-      }
-
-      window.addEventListener("load",()=>{
+      window.addEventListener("load", () => {
+          setDetectorLabels();
           lucide.createIcons();
           makeCharts();
-          updateAll();
-          setInterval(updateAll,2000);
+          document.querySelectorAll('input[name="view"]').forEach(r => r.addEventListener("change", render));
+          snapshotPicker.init(() => {
+              lastSnapshotKey = null;
+              latestSnapshot = null;
+              updateAll();
+          }).finally(() => {
+              updateAll();
+              startPolling(updateAll, POLL_MS);
+          });
       });
-
-      </script>
+    </script>
 
   </body>
 </html>

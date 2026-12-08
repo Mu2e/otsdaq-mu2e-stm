@@ -183,8 +183,8 @@ baseline_fit Baseline::EM_algorithm(const std::vector<uint64_t>& hist_counts,
 	double sigma0_init = frac_of_mode - mu0_init;
 
 	// Guess mixture weights
-	double w0 = 0.6;  // baseline weight
-	double w1 = 0.4;  // tail weight
+	double w0 = 0.8;  // baseline weight
+	double w1 = 0.2;  // tail weight
 
 	// Baseline Gaussian parameters
 	double mu0  = mu0_init;

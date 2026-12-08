@@ -160,33 +160,33 @@ i[data-lucide] {
 }
 
 /* ===== Light mode tweaks ===== */
-body.light .value {
+.light .value {
     color: var(--text-accent);
     font-weight: 700;
     letter-spacing: 0.5px;
 }
 
-body.light .card {
+.light .card {
     box-shadow: 0 1px 3px rgba(0,0,0,0.08);
 }
 
-body.light .card h3 {
+.light .card h3 {
     opacity: 0.9;
     color: #333;
 }
 
 /* Light mode banner colors (stronger contrast) */
-body.light .banner.ok {
+.light .banner.ok {
     background: #c8e6c9;
     color: #1b5e20;
 }
 
-body.light .banner.warn {
+.light .banner.warn {
     background: #ffe0b2;
     color: #e65100;
 }
 
-body.light .banner.bad {
+.light .banner.bad {
     background: #ffcdd2;
     color: #b71c1c;
 }
@@ -206,9 +206,15 @@ body.light .banner.bad {
     transition: all 0.2s ease;
 }
 
+/* Sound ON: soft light green in dark mode, solid green in light mode */
 .theme-toggle.active {
-    border: 1px solid #00ffaa;
-    color: #00ffaa;
+    border: 1px solid #8fdca0;
+    color: #8fdca0;
+}
+
+.light .theme-toggle.active {
+    border-color: #2e7d32;
+    color: #2e7d32;
 }
 
 .theme-toggle.muted {
@@ -241,13 +247,13 @@ body.light .banner.bad {
 
 
 /* ===== LIGHT MODE ===== */
-body.light .spill-on {
+.light .spill-on {
     color: #c2188b; /* darker pink */
     text-shadow: none;
     font-weight: 700;
 }
 
-body.light .spill-off {
+.light .spill-off {
     color: #1565c0; /* strong blue */
     text-shadow: none;
     font-weight: 700;
@@ -374,10 +380,10 @@ body.light .spill-off {
     color: #00ffaa;
 }
 
-body.light .clear-btn {
-    background: #fff;
+.light .clear-btn {
+    background: var(--bg-card);
     color: #111;
-    border-color: #ccc;
+    border-color: var(--border);
 }
 
 #peakTable table {
@@ -401,6 +407,84 @@ body.light .clear-btn {
     background: rgba(255,255,255,0.03);
 }
 
-body.light #peakTable tr:nth-child(even) {
+.light #peakTable tr:nth-child(even) {
     background: rgba(0,0,0,0.03);
+}
+
+/* Explanatory line under a card value */
+.card .sub {
+    font-size: 11px;
+    opacity: 0.65;
+    margin-top: 4px;
+}
+
+/* ===== Status in words, not only colour =====
+   Cards in a warning or bad state get a small WARN / BAD tag pinned to their
+   top-right corner (for colour-blind users and washed-out screens). It sits in
+   the card's padding, so it never moves or wraps the title. OK cards stay
+   untagged. */
+.card {
+    position: relative;
+}
+
+.card.warn::after,
+.card.bad::after {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    padding: 0 5px;
+    border: 1px solid currentColor;
+    border-radius: 7px;
+    font-size: 9px;
+    line-height: 13px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.card.warn::after { content: "WARN"; color: #ff9800; }
+.card.bad::after  { content: "BAD";  color: #f44336; }
+
+.light .card.warn::after { color: #e65100; }
+.light .card.bad::after  { color: #b71c1c; }
+
+/* Severity tag in the alarm table; the alarm cell stays on one line */
+#alarmTable td.alarm-cell { white-space: nowrap; }
+
+.sev-tag {
+    display: inline-block;
+    white-space: nowrap;
+    vertical-align: middle;
+    margin-left: 6px;
+    padding: 0 5px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+
+/* Sortable alarm table headers */
+#alarmTable th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+#alarmTable th.sortable:hover { text-decoration: underline; }
+#alarmTable th .sort-arrow { opacity: 0.7; font-size: 11px; }
+
+/* ===== Card header: title on the left, controls (e.g. Toggle Log Scale)
+   locked to the top right of the card, above the plot ===== */
+.card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.card-head h3 {
+    margin: 0;
+}
+
+.card-head button {
+    flex-shrink: 0;
+    font-size: 12px;
 }

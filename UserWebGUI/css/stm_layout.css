@@ -14,19 +14,22 @@
     --text-accent: #00ffaa;
 }
 
-/* ===== Light mode ===== */
+/* ===== Light mode =====
+   Dimmed on purpose (no pure white) so the light theme is not glaring on
+   control-room screens, in a neutral grey-blue so it is not confused with the
+   green/orange/red status colours. Lower these values to dull it more. */
 body.light,
 .light body {
-    --bg-main: #f4f6f5;
-    --bg-sidebar: #e6ebe8;
-    --bg-card: #ffffff;
-    --bg-nav: #ffffff;
+    --bg-main: #cdd3da;
+    --bg-sidebar: #c1c8d1;
+    --bg-card: #dbe0e6;
+    --bg-nav: #d4dae1;
 
-    --border: #cfd8d3;
-    --border-strong: #aab7b0;
+    --border: #a9b2be;
+    --border-strong: #8893a1;
 
     --text-main: #1a1a1a;
-    --text-accent: #064e3b;
+    --text-accent: #1f3a5f;
 }
 
 /* ===== Root ===== */
