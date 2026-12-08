@@ -119,7 +119,8 @@ class STMSpectrumProducer : public art::EDAnalyzer
 		    1.0};
 		fhicl::Atom<double> pileupCorrection{
 		    fhicl::Name("pileupCorrection"),
-		    fhicl::Comment("Multiplicative pileup correction, >= 1; BEAM only (1 in SOURCE)"),
+		    fhicl::Comment(
+		        "Multiplicative pileup correction, >= 1; BEAM only (1 in SOURCE)"),
 		    1.0};
 		fhicl::Atom<double> yield347{
 		    fhicl::Name("yield347"),
@@ -230,7 +231,7 @@ class STMSpectrumProducer : public art::EDAnalyzer
 		double value = 0.0, error = 0.0;
 		int    nLines = 0;
 	};
-	Config cfg_;
+	Config          cfg_;
 	LineMode        mode_;
 	const LineSpec* lines_;  // the 3 slots of the active set, see kIdxNorm1/Check/Norm2
 	// Energies kept out of the background fits: the 3 lines plus other strong lines
@@ -239,8 +240,8 @@ class STMSpectrumProducer : public art::EDAnalyzer
 	double              normYield_[2]      = {};  // slots kIdxNorm1, kIdxNorm2
 	double              normEfficiency_[2] = {};
 	// Corrections applied in nmuFactor: the fcl values in BEAM, 1 in SOURCE.
-	double              acceptance_ = 1.0, algorithmEfficiency_ = 1.0, pileupCorrection_ = 1.0;
-	const char*         modeName() const;
+	double      acceptance_ = 1.0, algorithmEfficiency_ = 1.0, pileupCorrection_ = 1.0;
+	const char* modeName() const;
 	// One producer instance runs on one detector stream (HPGe or LaBr).
 	// The first recognised STM fragment identifies which detector this PC is serving.
 	int                   activeChannel_ = -1;
@@ -255,26 +256,26 @@ class STMSpectrumProducer : public art::EDAnalyzer
 	{
 		double noise = 0.0, stat = 0.0, drift = 0.0;
 	};
-	Resolution              resolution() const;  // for activeChannel_
-	double                  fwhmKeV(double energy) const;
-	double                  expectedSigmaADC(double energy, double a) const;
-	BackgroundFit           fitGlobalBackground(const std::vector<uint64_t>&,
-	                                            double a,
-	                                            double b) const;
-	PeakFit                 findPeak(const std::vector<uint64_t>&,
-	                                 double               energy,
-	                                 const std::string&   name,
-	                                 double               a,
-	                                 double               b,
-	                                 BackgroundFit const& background) const;
-	LocalBackground         fitLocalBackground(const std::vector<uint64_t>&,
-	                                           double               energy,
-	                                           double               a,
-	                                           double               b,
-	                                           BackgroundFit const& global) const;
-	LineResult              integrateLine(const std::vector<uint64_t>&,
-	                                      PeakFit const&,
-	                                      LocalBackground const& local) const;
+	Resolution      resolution() const;  // for activeChannel_
+	double          fwhmKeV(double energy) const;
+	double          expectedSigmaADC(double energy, double a) const;
+	BackgroundFit   fitGlobalBackground(const std::vector<uint64_t>&,
+	                                    double a,
+	                                    double b) const;
+	PeakFit         findPeak(const std::vector<uint64_t>&,
+	                         double               energy,
+	                         const std::string&   name,
+	                         double               a,
+	                         double               b,
+	                         BackgroundFit const& background) const;
+	LocalBackground fitLocalBackground(const std::vector<uint64_t>&,
+	                                   double               energy,
+	                                   double               a,
+	                                   double               b,
+	                                   BackgroundFit const& global) const;
+	LineResult      integrateLine(const std::vector<uint64_t>&,
+	                              PeakFit const&,
+	                              LocalBackground const& local) const;
 	// SOURCE mode: Gaussian + linear background per line, no global background.
 	LineResult              fitSourceLine(const std::vector<uint64_t>&,
 	                                      LineSpec const& spec,

@@ -123,9 +123,14 @@ static_assert(kBeamLines[kIdxNorm1].energy == 347.0, "kBeamLines order changed")
 static_assert(kBeamLines[kIdxCheck].energy == 844.0, "kBeamLines order changed");
 static_assert(kBeamLines[kIdxNorm2].energy == 1809.0, "kBeamLines order changed");
 // Strong source lines that are not fitted but must stay out of the background fits.
-constexpr double kSourceOtherLines[] = {
-    1173.228,                                                     // Co-60
-    121.7817, 244.6974, 778.9045, 964.057, 1085.837, 1112.076, 1408.013};  // Eu-152
+constexpr double kSourceOtherLines[] = {1173.228,  // Co-60
+                                        121.7817,
+                                        244.6974,
+                                        778.9045,
+                                        964.057,
+                                        1085.837,
+                                        1112.076,
+                                        1408.013};  // Eu-152
 
 // Integer keV label of a line for JSON keys, e.g. 661.657 -> "662".
 std::string keVLabel(double energy) { return std::to_string(std::lround(energy)); }
@@ -363,7 +368,9 @@ void requireInRange(const char* name, double value, double lo, double hi)
 
 // Digits-only name part, e.g. "1000" from "run_1000" with prefix "run_"; -1 if
 // the name does not match <prefix><digits><suffix>.
-long long numberedName(const std::string& name, const std::string& prefix, const std::string& suffix)
+long long numberedName(const std::string& name,
+                       const std::string& prefix,
+                       const std::string& suffix)
 {
 	if(name.size() <= prefix.size() + suffix.size() || name.rfind(prefix, 0) != 0 ||
 	   name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
@@ -385,7 +392,7 @@ constexpr size_t kMaxIndexedRuns = 100;
 
 void writeSnapshotIndex(const std::filesystem::path& detectorDirectory)
 {
-	std::error_code                                         ec;
+	std::error_code                                          ec;
 	std::vector<std::pair<long long, std::filesystem::path>> runDirs;
 	for(const auto& entry : std::filesystem::directory_iterator(detectorDirectory, ec))
 	{
@@ -398,8 +405,9 @@ void writeSnapshotIndex(const std::filesystem::path& detectorDirectory)
 	if(ec)
 		return;
 
-	std::sort(runDirs.begin(), runDirs.end(),
-	          [](const auto& a, const auto& b) { return a.first > b.first; });
+	std::sort(runDirs.begin(), runDirs.end(), [](const auto& a, const auto& b) {
+		return a.first > b.first;
+	});
 	if(runDirs.size() > kMaxIndexedRuns)
 		runDirs.resize(kMaxIndexedRuns);
 
@@ -546,9 +554,7 @@ STMSpectrumProducer::STMSpectrumProducer(Parameters const& p)
 }
 
 const char* STMSpectrumProducer::modeName() const
-{
-	return mode_ == LineMode::SOURCE ? "SOURCE" : "BEAM";
-}
+{ return mode_ == LineMode::SOURCE ? "SOURCE" : "BEAM"; }
 
 // Resolution parameters of the detector this instance serves.
 STMSpectrumProducer::Resolution STMSpectrumProducer::resolution() const
@@ -1322,11 +1328,11 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
     const std::vector<uint64_t>& h, LineSpec const& spec, double a, double b) const
 {
 	PeakFit p;
-	p.name                = spec.name;
-	p.energy              = spec.energy;
-	p.mean                = expectedADC(spec.energy, a, b);
-	p.sigma               = expectedSigmaADC(spec.energy, a);
-	const double binWidth = cfg_.adcPerBin();
+	p.name                   = spec.name;
+	p.energy                 = spec.energy;
+	p.mean                   = expectedADC(spec.energy, a, b);
+	p.sigma                  = expectedSigmaADC(spec.energy, a);
+	const double    binWidth = cfg_.adcPerBin();
 	LocalBackground local;
 
 	const uint64_t totalHistogramCounts =
@@ -1367,13 +1373,20 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
 	std::vector<double> shape;
 	std::vector<char>   use;
 	// fixedLo/fixedHi >= 0 freeze the window; fixedSlope >= 0 freezes the slope choice.
-	auto fitWindow = [&](double centroid, bool withPeak, int fixedLo = -1, int fixedHi = -1,
-	                     int fixedSlope = -1) {
+	auto fitWindow = [&](double centroid,
+	                     bool   withPeak,
+	                     int    fixedLo    = -1,
+	                     int    fixedHi    = -1,
+	                     int    fixedSlope = -1) {
 		WindowFit f;
-		f.fitLo = fixedLo >= 0 ? fixedLo
-		                       : clampToInt(std::floor((centroid - fitHalf) / binWidth), 0, lastBin);
-		f.fitHi = fixedHi >= 0 ? fixedHi
-		                       : clampToInt(std::ceil((centroid + fitHalf) / binWidth), 0, lastBin);
+		f.fitLo =
+		    fixedLo >= 0
+		        ? fixedLo
+		        : clampToInt(std::floor((centroid - fitHalf) / binWidth), 0, lastBin);
+		f.fitHi =
+		    fixedHi >= 0
+		        ? fixedHi
+		        : clampToInt(std::ceil((centroid + fitHalf) / binWidth), 0, lastBin);
 		const int n = f.fitHi - f.fitLo + 1;
 		shape.assign(static_cast<size_t>(std::max(n, 0)), 0.0);
 		use.assign(static_cast<size_t>(std::max(n, 0)), 1);
@@ -1413,12 +1426,13 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
 		}
 		// basis: [g, 1, t] with the peak, [1, t] without; t dropped without a slope
 		auto basis = [&](int i, int k) {
-			const double t = (binCenter(static_cast<size_t>(f.fitLo + i), binWidth) - centroid) /
-			                 fitHalf;
+			const double t =
+			    (binCenter(static_cast<size_t>(f.fitLo + i), binWidth) - centroid) /
+			    fitHalf;
 			const int j = withPeak ? k : k + 1;
 			return j == 0 ? shape[i] : (j == 1 ? 1.0 : t);
 		};
-		double par[3] = {};
+		double par[3]   = {};
 		auto   evaluate = [&](int i) {
 			double v = 0.0;
 			for(int k = 0; k < nPar; ++k)
@@ -1492,13 +1506,14 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
 	    clampToInt(std::ceil(2.0 * searchHalf / (0.25 * p.sigma)), 160, 20000);
 	std::vector<double> scanImprovement(static_cast<size_t>(kScanSteps) + 1,
 	                                    std::numeric_limits<double>::quiet_NaN());
-	double    bestImprovement = -std::numeric_limits<double>::infinity();
-	double    bestMean        = p.mean;
-	int       bestStep        = -1;
-	WindowFit best;
+	double              bestImprovement = -std::numeric_limits<double>::infinity();
+	double              bestMean        = p.mean;
+	int                 bestStep        = -1;
+	WindowFit           best;
 	for(int step = 0; step <= kScanSteps; ++step)
 	{
-		const double centroid = p.mean - searchHalf + 2.0 * searchHalf * step / kScanSteps;
+		const double centroid =
+		    p.mean - searchHalf + 2.0 * searchHalf * step / kScanSteps;
 		if(centroid < minimumCentroid || centroid > maximumCentroid)
 		{
 			continue;
@@ -1530,21 +1545,24 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
 	}
 
 	// Stage 2: fixed window around the stage-1 centroid, fine scan within +-2 sigma.
-	const int  fixedLo    = best.fitLo, fixedHi = best.fitHi;
-	const int  fixedSlope = best.slope ? 1 : 0;
-	const int  kFineSteps = 200;  // step sigma/50
-	const double fineHalf = 2.0 * p.sigma;
-	const double coarseMean = bestMean;
+	const int           fixedLo = best.fitLo, fixedHi = best.fitHi;
+	const int           fixedSlope = best.slope ? 1 : 0;
+	const int           kFineSteps = 200;  // step sigma/50
+	const double        fineHalf   = 2.0 * p.sigma;
+	const double        coarseMean = bestMean;
 	std::vector<double> fineImprovement(static_cast<size_t>(kFineSteps) + 1,
 	                                    std::numeric_limits<double>::quiet_NaN());
-	int bestFine = -1;
+	int                 bestFine = -1;
 	for(int step = 0; step <= kFineSteps; ++step)
 	{
-		const double centroid = coarseMean - fineHalf + 2.0 * fineHalf * step / kFineSteps;
-		const WindowFit withPeak = fitWindow(centroid, true, fixedLo, fixedHi, fixedSlope);
+		const double centroid =
+		    coarseMean - fineHalf + 2.0 * fineHalf * step / kFineSteps;
+		const WindowFit withPeak =
+		    fitWindow(centroid, true, fixedLo, fixedHi, fixedSlope);
 		if(!withPeak.ok || withPeak.area <= 0.0)
 			continue;
-		const WindowFit lineOnly = fitWindow(centroid, false, fixedLo, fixedHi, fixedSlope);
+		const WindowFit lineOnly =
+		    fitWindow(centroid, false, fixedLo, fixedHi, fixedSlope);
 		if(!lineOnly.ok)
 			continue;
 		const double improvement                   = lineOnly.chi2 - withPeak.chi2;
@@ -1587,16 +1605,17 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
 			++right;
 		p.centroidError = std::max(0.5 * (right - left) * stepADC, 0.5 * stepADC);
 	}
-	const int ndf = std::max(1, best.nUsed - (best.slope ? 4 : 3));  // centroid, area, p0[, p1]
-	p.chi2        = best.chi2;
-	p.chi2Ndf     = best.chi2 / ndf;
-	p.found       = true;
-	p.status      = "SUCCESS";
+	const int ndf =
+	    std::max(1, best.nUsed - (best.slope ? 4 : 3));  // centroid, area, p0[, p1]
+	p.chi2    = best.chi2;
+	p.chi2Ndf = best.chi2 / ndf;
+	p.found   = true;
+	p.status  = "SUCCESS";
 
 	// The linear part as this line's local background, in the LocalBackground form
 	// max(1, global) * (p0 + p1 t + p2 t^2 + p3 t^3) with no global model (g = 1).
-	constexpr int K = LocalBackground::kParameters;
-	const int     n = best.fitHi - best.fitLo + 1;
+	constexpr int K    = LocalBackground::kParameters;
+	const int     n    = best.fitHi - best.fitLo + 1;
 	local.firstBin     = best.fitLo;
 	local.lastBin      = best.fitHi;
 	local.centreADC    = bestMean;
@@ -1614,7 +1633,8 @@ STMSpectrumProducer::LineResult STMSpectrumProducer::fitSourceLine(
 	for(int i = 0; i < n; ++i)
 	{
 		const double t =
-		    (binCenter(static_cast<size_t>(best.fitLo + i), binWidth) - bestMean) / fitHalf;
+		    (binCenter(static_cast<size_t>(best.fitLo + i), binWidth) - bestMean) /
+		    fitHalf;
 		local.basis[K * i + 0] = 1.0;
 		local.basis[K * i + 1] = t;
 		local.model[i]         = std::max(0.0, best.p0 + best.p1 * t);
@@ -1690,7 +1710,8 @@ double STMSpectrumProducer::nmuFactor(double energy) const
 	}
 	// All factors are validated as > 0 in the constructor. acceptance_,
 	// algorithmEfficiency_ and pileupCorrection_ are 1 in SOURCE mode.
-	return pileupCorrection_ / (acceptance_ * algorithmEfficiency_ * peakEfficiency * yield);
+	return pileupCorrection_ /
+	       (acceptance_ * algorithmEfficiency_ * peakEfficiency * yield);
 }
 
 // Each significant contributing line gives an independent estimate of the same
@@ -1763,7 +1784,8 @@ void STMSpectrumProducer::computeSpectrumDiagnostics(
 			continue;
 		}
 		std::copy(local.model.begin(), local.model.end(), model.begin() + local.firstBin);
-		std::fill(compared.begin() + local.firstBin, compared.begin() + local.lastBin + 1, 1);
+		std::fill(
+		    compared.begin() + local.firstBin, compared.begin() + local.lastBin + 1, 1);
 	}
 	if(windowsOnly && !histogram.empty())
 	{
@@ -1870,8 +1892,9 @@ void STMSpectrumProducer::writeSpectrumJson(std::ofstream&                 out,
 	    << ",\"resolution\":{\"noise_keV\":" << resolution().noise
 	    << ",\"stat_keV_sqrt\":" << resolution().stat
 	    << ",\"drift\":" << resolution().drift << ",\"fwhm_keV_"
-	    << keVLabel(lines_[kIdxNorm1].energy) << "\":" << fwhmKeV(lines_[kIdxNorm1].energy)
-	    << ",\"fwhm_keV_" << keVLabel(lines_[kIdxNorm2].energy)
+	    << keVLabel(lines_[kIdxNorm1].energy)
+	    << "\":" << fwhmKeV(lines_[kIdxNorm1].energy) << ",\"fwhm_keV_"
+	    << keVLabel(lines_[kIdxNorm2].energy)
 	    << "\":" << fwhmKeV(lines_[kIdxNorm2].energy) << "}"
 	    << ",\"fit_model\":{";
 	if(mode_ == LineMode::SOURCE)
@@ -2247,13 +2270,15 @@ void STMSpectrumProducer::writeJson(int                          ch,
 	out << "\n},\n\"normalization\":{\n"
 	    << "\"source\":\"FIXED_SOURCE_CALIBRATION\",\n"
 	    << "\"calibration_status\":\"" << calibrationStatusOut << "\",\n"
-	    << "\"mode\":\"" << modeName() << "\",\n"
+	    << "\"mode\":\"" << modeName()
+	    << "\",\n"
 	    // What the DQM pages report: N_mu in BEAM; in SOURCE the per-line integral
 	    // counts (net). The corrected values (nmu, nmu_contribution) are still
 	    // computed and written in SOURCE mode, for reference only.
 	    << "\"reported_quantity\":\""
 	    << (mode_ == LineMode::SOURCE ? "integral_counts" : "nmu") << "\",\n"
-	    << "\"validation_" << keVLabel(lines_[kIdxCheck].energy) << "\":\"" << checkStatus << "\",\n"
+	    << "\"validation_" << keVLabel(lines_[kIdxCheck].energy) << "\":\"" << checkStatus
+	    << "\",\n"
 	    << "\"calibration\":{\"source\":\"fcl\",\"a\":";
 	writeJsonNumber(out, a);
 	out << ",\"b\":";
@@ -2265,14 +2290,15 @@ void STMSpectrumProducer::writeJson(int                          ch,
 	    << "\"nmu_estimator\":\"inverse_variance_weighted_mean_" << n1 << "_" << n2
 	    << "\",\n"
 	    << "\"integration_sigma\":" << cfg_.integrationSigma() << ",\n"
-	    << "\"significance_threshold\":" << cfg_.significanceThreshold() << ",\n"
+	    << "\"significance_threshold\":" << cfg_.significanceThreshold()
+	    << ",\n"
 	    // The factors nmuFactor uses (BEAM: from the fcl; SOURCE: 1)
 	    << "\"factors\":{\"geometric_acceptance\":" << acceptance_
 	    << ",\"algorithm_efficiency\":" << algorithmEfficiency_
-	    << ",\"pileup_correction\":" << pileupCorrection_
-	    << ",\"yield_" << n1 << "\":" << normYield_[0] << ",\"yield_" << n2
-	    << "\":" << normYield_[1] << ",\"efficiency_" << n1 << "\":" << normEfficiency_[0]
-	    << ",\"efficiency_" << n2 << "\":" << normEfficiency_[1] << "},\n"
+	    << ",\"pileup_correction\":" << pileupCorrection_ << ",\"yield_" << n1
+	    << "\":" << normYield_[0] << ",\"yield_" << n2 << "\":" << normYield_[1]
+	    << ",\"efficiency_" << n1 << "\":" << normEfficiency_[0] << ",\"efficiency_" << n2
+	    << "\":" << normEfficiency_[1] << "},\n"
 	    << "\"run\":";
 	writeSnapshot(out, runLines, runNmu, runCounts, runOverflow, runZero, runMalformed);
 	out << ",\n\"subrun\":";
@@ -2302,8 +2328,9 @@ void STMSpectrumProducer::writeJson(int                          ch,
 	// history without downloading every full snapshot (~50 kB each). Append-only;
 	// a re-written subrun appears twice and the page keeps the last entry.
 	{
-		const std::filesystem::path historyPath = snapshotPath.parent_path() / "history.jsonl";
-		std::ofstream               history(historyPath.string(), std::ios::out | std::ios::app);
+		const std::filesystem::path historyPath =
+		    snapshotPath.parent_path() / "history.jsonl";
+		std::ofstream history(historyPath.string(), std::ios::out | std::ios::app);
 		if(history)
 		{
 			history.precision(10);
@@ -2317,7 +2344,8 @@ void STMSpectrumProducer::writeJson(int                          ch,
 			{
 				const LineResult& line = runLines[i];
 				history << (i ? "," : "") << "{\"name\":\"" << line.fit.name
-				        << "\",\"energy_keV\":" << line.fit.energy << ",\"contributes_to_nmu\":";
+				        << "\",\"energy_keV\":" << line.fit.energy
+				        << ",\"contributes_to_nmu\":";
 				writeJsonBoolean(history, nmuFactor(line.fit.energy) > 0.0);
 				history << ",\"net\":";
 				writeJsonNumber(history, line.net);
@@ -2337,8 +2365,10 @@ void STMSpectrumProducer::writeJson(int                          ch,
 				{
 					const double sigma    = expectedSigmaADC(line.fit.energy, a);
 					const double binWidth = cfg_.adcPerBin();
-					writeJsonNumber(history, std::abs(a) * 3.0 *
-					                             std::sqrt(sigma * sigma + binWidth * binWidth / 12.0));
+					writeJsonNumber(
+					    history,
+					    std::abs(a) * 3.0 *
+					        std::sqrt(sigma * sigma + binWidth * binWidth / 12.0));
 				}
 				history << "}";
 			}

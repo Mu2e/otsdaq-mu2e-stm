@@ -167,8 +167,9 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 
 		// Clock consistency
 		uint64_t dtcMismatches = 0, adcMismatches = 0;
-		int64_t maxDtcDeviation = 0, maxAdcDeviation = 0;  // |deviation|, DTC / ADC clock ticks
-		uint64_t cleanSteps = 0;  // EWT advanced, DTC and ADC within tolerance
+		int64_t  maxDtcDeviation = 0,
+		         maxAdcDeviation = 0;  // |deviation|, DTC / ADC clock ticks
+		uint64_t cleanSteps      = 0;  // EWT advanced, DTC and ADC within tolerance
 		double   sumDEWT = 0.0, sumDDTC = 0.0, sumDADC = 0.0;  // over clean steps
 
 		// Header integrity
@@ -191,7 +192,7 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		int         subrun    = 0;
 		double      eventRate = 0.0, lostFraction = 0.0, pulseRate = 0.0;
 		uint64_t    ewtMissing = 0, dtcMismatches = 0, adcMismatches = 0;
-		bool        driftValid = false;
+		bool        driftValid    = false;
 		double      clockDriftPpm = 0.0;
 	};
 
@@ -245,8 +246,9 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 	std::function<TimePoint()> clock_ = [] { return Clock::now(); };
 
 	Metrics computeMetrics(Counters const& c, double seconds) const;
-	void    addTrendInterval(int ch, ChannelState& s, int run, int subrun, double seconds) const;
-	void    writeTrendJson(int ch, ChannelState const& s, int run) const;
+	void    addTrendInterval(
+	    int ch, ChannelState& s, int run, int subrun, double seconds) const;
+	void        writeTrendJson(int ch, ChannelState const& s, int run) const;
 	std::string makeTrendPath(int ch) const;
 	std::array<bool, kNumAlarms> evaluateAlarms(Counters const& c,
 	                                            Metrics const&  m) const;
@@ -263,13 +265,13 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 	void flushAlarmLog(int ch, ChannelState& s) const;
 
 	// Print one RAW header and what the producer reads from it (debugRawHeaders).
-	void dumpRawHeader(int                      ch,
-	                   int                      index,
-	                   art::Event const&        event,
-	                   artdaq::Fragment const&  container,
-	                   size_t                   block,
-	                   artdaq::Fragment const&  inner,
-	                   ChannelState const&      s) const;
+	void dumpRawHeader(int                     ch,
+	                   int                     index,
+	                   art::Event const&       event,
+	                   artdaq::Fragment const& container,
+	                   size_t                  block,
+	                   artdaq::Fragment const& inner,
+	                   ChannelState const&     s) const;
 
 	std::string makeJsonPath(int ch) const;
 	std::string makeLogPath(int ch, int run) const;

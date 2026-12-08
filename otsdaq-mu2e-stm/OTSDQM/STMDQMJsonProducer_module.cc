@@ -46,9 +46,9 @@ enum AlarmIndex : int
 	kAdcClock,         // dADC inconsistent with dEWT
 	kClockDrift,       // ADC/DTC rate ratio off nominal by more than maxClockDriftPpm
 	kDataFlag,         // badData or missing flag set by the DAQ
-	kRawLength,        // raw length neither 0 (not sent) nor adcSamplesPerEWT +- tolerance
-	kPulseRate,        // PH rate outside [minPulseRate, maxPulseRate]
-	kTransition        // spill transition with an EWT discontinuity (disabled)
+	kRawLength,  // raw length neither 0 (not sent) nor adcSamplesPerEWT +- tolerance
+	kPulseRate,  // PH rate outside [minPulseRate, maxPulseRate]
+	kTransition  // spill transition with an EWT discontinuity (disabled)
 };
 static_assert(kTransition + 1 == STMDQMJsonProducer::kNumAlarms, "alarm table size");
 
@@ -86,12 +86,11 @@ std::string detectorName(int ch)
 // Name of RAW header word i as the producer reads it, for the debug dump.
 const char* rawHeaderWordName(size_t i, bool legacy)
 {
-	static const char* const kNames[] = {"ANCHOR_START", "EWT_0",      "EWT_1",      "EWT_2",
-	                                     "ADCclk_0",     "ADCclk_1",   "ADCclk_2",   "ADCclk_3",
-	                                     "Ch_DTCclk_0",  "DTCclk_1",   "DTCclk_2",   "DTCclk_3",
-	                                     "EM_0",         "EM_1",       "EM_2_DRTDC", "FLAGS",
-	                                     "RAW_LEN",      "ZS_REGIONS", "ZS_LEN",     "PH_NUM",
-	                                     "ANCHOR_END"};
+	static const char* const kNames[] = {
+	    "ANCHOR_START", "EWT_0",    "EWT_1",       "EWT_2",    "ADCclk_0", "ADCclk_1",
+	    "ADCclk_2",     "ADCclk_3", "Ch_DTCclk_0", "DTCclk_1", "DTCclk_2", "DTCclk_3",
+	    "EM_0",         "EM_1",     "EM_2_DRTDC",  "FLAGS",    "RAW_LEN",  "ZS_REGIONS",
+	    "ZS_LEN",       "PH_NUM",   "ANCHOR_END"};
 	if(legacy)
 	{
 		if(i == stm::RawHeaderLegacy::PRESCALE)
@@ -163,8 +162,7 @@ void writeAlarmRunIndex(std::filesystem::path const& logDir, std::string const& 
 			continue;
 		const std::string number =
 		    name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
-		if(number.empty() ||
-		   number.find_first_not_of("0123456789") != std::string::npos)
+		if(number.empty() || number.find_first_not_of("0123456789") != std::string::npos)
 			continue;
 		runs.push_back(std::stoll(number));
 	}
@@ -301,11 +299,11 @@ std::string STMDQMJsonProducer::makeLogPath(int ch, int run) const
 }
 
 STMDQMJsonProducer::Metrics STMDQMJsonProducer::computeMetrics(Counters const& c,
-                                                               double          seconds) const
+                                                               double seconds) const
 {
-	const double    samples = cfg_.adcSamplesPerEWT();
-	const double    events  = static_cast<double>(c.events);
-	Metrics         m;
+	const double samples = cfg_.adcSamplesPerEWT();
+	const double events  = static_cast<double>(c.events);
+	Metrics      m;
 	m.seconds   = seconds;
 	m.eventRate = seconds > 0.0 ? events / seconds : 0.0;
 
@@ -326,11 +324,10 @@ STMDQMJsonProducer::Metrics STMDQMJsonProducer::computeMetrics(Counters const& c
 	// Relative rate of the ADC and DTC clocks; 0 ppm when they keep the nominal
 	// ratio. Summing over steps makes the per-step jitter cancel.
 	if(c.cleanSteps >= kMinDriftSteps && c.sumDDTC > 0.0)
-		m.clockDriftPpm =
-		    ((c.sumDADC / c.sumDDTC) /
-		         (cfg_.adcClockTicksPerEWT() / cfg_.dtcTicksPerEWT()) -
-		     1.0) *
-		    1.0e6;
+		m.clockDriftPpm = ((c.sumDADC / c.sumDDTC) /
+		                       (cfg_.adcClockTicksPerEWT() / cfg_.dtcTicksPerEWT()) -
+		                   1.0) *
+		                  1.0e6;
 
 	// Pulse rate per live second: each received window is samples/adcSampleRate long.
 	m.liveSeconds = events * samples / cfg_.adcSampleRate();
@@ -497,7 +494,8 @@ void STMDQMJsonProducer::flushAlarmLog(int ch, ChannelState& s) const
 	if(writeFileAtomically(logPath, log.str()))
 	{
 		s.alarmBuffer.clear();
-		writeAlarmRunIndex(std::filesystem::path(logPath).parent_path(), detectorName(ch));
+		writeAlarmRunIndex(std::filesystem::path(logPath).parent_path(),
+		                   detectorName(ch));
 	}
 	else if(s.alarmBuffer.size() > kMaxBufferedAlarms)
 		s.alarmBuffer.erase(
@@ -584,8 +582,8 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 	o << "event      run " << event.run() << " subrun " << event.subRun() << " event "
 	  << event.event() << "\n";
 	o << "container  fragmentID " << container.fragmentID() << " seqID "
-	  << container.sequenceID() << " type " << int(container.type()) << " block "
-	  << block << "\n";
+	  << container.sequenceID() << " type " << int(container.type()) << " block " << block
+	  << "\n";
 	o << "fragment   fragmentID (dataset) " << inner.fragmentID() << " seqID "
 	  << inner.sequenceID() << " type " << int(inner.type()) << " timestamp "
 	  << inner.timestamp() << " dataSizeBytes " << inner.dataSizeBytes() << "\n";
@@ -643,9 +641,8 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 	o << "checks\n";
 	if(!anchors)
 		o << "  ANCHORS BAD: counted as a header error, nothing else is read\n";
-	o << "  raw length      "
-	  << (rawLenOk ? "OK" : "MISMATCH") << " (expect 0 or " << samples << " +- "
-	  << rawTol << ")\n";
+	o << "  raw length      " << (rawLenOk ? "OK" : "MISMATCH") << " (expect 0 or "
+	  << samples << " +- " << rawTol << ")\n";
 	const size_t available = dataWords - headerWords;
 	o << "  sample words    " << available << " after the header"
 	  << (rawLen != 0 && available < rawLen ? "  ** fewer than raw length **" : "")
@@ -672,8 +669,7 @@ void STMDQMJsonProducer::dumpRawHeader(int                     ch,
 		  << "\n";
 		if(dDTC != 0)
 			o << "                  dADC/dDTC " << static_cast<double>(dADC) / dDTC
-			  << " expect " << cfg_.adcClockTicksPerEWT() / cfg_.dtcTicksPerEWT()
-			  << "\n";
+			  << " expect " << cfg_.adcClockTicksPerEWT() / cfg_.dtcTicksPerEWT() << "\n";
 	}
 	else
 		o << "  vs previous     (no previous valid header for this detector)\n";
@@ -910,8 +906,8 @@ void STMDQMJsonProducer::writeTrendJson(int ch, ChannelState const& s, int run) 
 {
 	std::ostringstream out;
 	out << std::setprecision(8);
-	out << "{\"schema_version\":1,\"detector\":\"" << detectorName(ch) << "\",\"run\":" << run
-	    << ",\"trend_interval_s\":" << cfg_.trendInterval()
+	out << "{\"schema_version\":1,\"detector\":\"" << detectorName(ch)
+	    << "\",\"run\":" << run << ",\"trend_interval_s\":" << cfg_.trendInterval()
 	    << ",\"max_points\":" << cfg_.trendPoints();
 	auto column = [&](const char* name, auto value) {
 		out << ",\n\"" << name << "\":[";
