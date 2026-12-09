@@ -64,7 +64,7 @@
           <i data-lucide="home"></i> Home
         </a>
 
-        <a id="switchDetector" href="../STMLABR.html">
+        <a id="switchDetector" href="../HPGE/STMSpectra.html">
           <i data-lucide="repeat"></i> <span id="switchDetectorText">Switch to LaBr</span>
         </a>
 
@@ -592,7 +592,7 @@
       function setDetectorLabels() {
           const labr = DETECTOR === "labr";
           document.getElementById("sidebarTitle").textContent = labr ? "LaBr DQM" : "HPGe DQM";
-          document.getElementById("switchDetector").setAttribute("href", labr ? "../STMHPGE.html" : "../STMLABR.html");
+          document.getElementById("switchDetector").setAttribute("href", labr ? "../HPGE/STMSpectra.html" : "../LABR/STMSpectra.html");
           document.getElementById("switchDetectorText").textContent = labr ? "Switch to HPGe" : "Switch to LaBr";
       }
 

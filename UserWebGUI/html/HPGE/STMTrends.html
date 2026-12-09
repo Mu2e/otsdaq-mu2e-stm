@@ -68,7 +68,7 @@
       <i data-lucide="home"></i> Home
     </a>
 
-    <a href="../STMLABR.html">
+    <a href="../LABR/STMTrends.html">
       <i data-lucide="repeat"></i> Switch to LaBr
     </a>
 
@@ -227,7 +227,10 @@ const pulseChart = makeChart("pulseChart");
 const lostChart  = makeChart("lostChart");
 const clockChart = makeChart("clockChart", ["DTC", "ADC"]);
 const driftChart = makeChart("driftChart");
-const calChart   = makeChart("calChart", ["347 keV", "1809 keV"], "subrun");
+// Line names come from the snapshot (347 / 1809 keV in BEAM, Cs-137 / Eu-152 in
+// SOURCE); the legend stays hidden until a snapshot of this run says which.
+const calChart   = makeChart("calChart", ["", ""], "subrun");
+calChart.options.plugins.legend.display = false;
 // BEAM: first series N_mu; SOURCE: the integral counts of both lines.
 const peakChart  = makeChart("peakChart", ["", ""], "subrun");
 peakChart.options.scales.y.ticks.callback = v => Number(v).toExponential(2);
@@ -368,6 +371,8 @@ function shiftState(shift, tolerance) {
 function drawSpectrumLines() {
     const theme = getThemeColors();
     if (!beam) {
+        calChart.options.plugins.legend.display = false;
+        peakChart.options.plugins.legend.display = false;
         setSeries(calChart, [], [[], []], theme.warn);
         setSeries(peakChart, [], [[], []], theme.warn);
         setNow("calNow", "no snapshot yet", "warn");
@@ -395,6 +400,7 @@ function drawSpectrumLines() {
         const b = k ? beam.shiftNorm2 : beam.shiftNorm1;
         return { v: b.value, s: b.state };
     });
+    calChart.options.plugins.legend.display = true;
     calChart.data.datasets[0].label = l1 ?? "";
     calChart.data.datasets[1].label = l2 ?? "";
     setSeries(calChart, labels, [shifts(l1), shifts(l2)], stateToColor(worstState(states[0].s, states[1].s), theme));

@@ -1,6 +1,7 @@
 #ifndef OTS_STMSPECTRUMPRODUCER_HH
 #define OTS_STMSPECTRUMPRODUCER_HH
 
+#include <array>
 #include <cstdint>
 #include <iosfwd>
 #include <string>
@@ -242,21 +243,31 @@ class STMSpectrumProducer : public art::EDAnalyzer
 	// Corrections applied in nmuFactor: the fcl values in BEAM, 1 in SOURCE.
 	double      acceptance_ = 1.0, algorithmEfficiency_ = 1.0, pileupCorrection_ = 1.0;
 	const char* modeName() const;
-	// One producer instance runs on one detector stream (HPGe or LaBr).
-	// The first recognised STM fragment identifies which detector this PC is serving.
-	int                   activeChannel_ = -1;
-	std::vector<uint64_t> runHist_, subrunHist_;
-	uint64_t              runOverflow_ = 0, subrunOverflow_ = 0;
-	uint64_t              runZero_ = 0, subrunZero_ = 0;
-	uint64_t              runMalformed_ = 0, subrunMalformed_ = 0;
-	int                   currentRun_ = -1, currentSubrun_ = -1;
-	bool                  subrunHasData_ = false;
+	// One producer instance serves both detectors: every detector whose fragments
+	// arrive gets its own histograms and counters, and its own snapshot files under
+	// normalization/<detector>/. Channel 0 = HPGe, 1 = LaBr (detectorChannel()).
+	struct ChannelData
+	{
+		std::vector<uint64_t> runHist, subrunHist;
+		uint64_t              runOverflow = 0, subrunOverflow = 0;
+		uint64_t              runZero = 0, subrunZero = 0;
+		uint64_t              runMalformed = 0, subrunMalformed = 0;
+		bool                  seenInRun = false;  // sent a recognised fragment this run
+	};
+	static constexpr int                  kNumChannels = 2;
+	std::array<ChannelData, kNumChannels> channels_;
+	// Detector whose spectrum is being analysed and written: selects the
+	// resolution used by the fits. Set by endThisSubRun before each writeJson.
+	int activeChannel_ = -1;
+	// Run and subrun are common to both detectors (same events, same markers).
+	int  currentRun_ = -1, currentSubrun_ = -1;
+	bool subrunHasData_ = false;  // any detector delivered PH data this subrun
 
 	struct Resolution
 	{
 		double noise = 0.0, stat = 0.0, drift = 0.0;
 	};
-	Resolution      resolution() const;  // for activeChannel_
+	Resolution      resolution() const;  // of activeChannel_
 	double          fwhmKeV(double energy) const;
 	double          expectedSigmaADC(double energy, double a) const;
 	BackgroundFit   fitGlobalBackground(const std::vector<uint64_t>&,

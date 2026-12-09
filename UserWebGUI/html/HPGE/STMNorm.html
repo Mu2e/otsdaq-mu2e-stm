@@ -167,7 +167,7 @@
           <i data-lucide="home"></i> Home
         </a>
 
-        <a id="switchDetector" href="../STMLABR.html">
+        <a id="switchDetector" href="../LABR/STMNorm.html">
           <i data-lucide="repeat"></i> <span id="switchDetectorText">Switch to LaBr</span>
         </a>
 
@@ -431,7 +431,7 @@
           data:{datasets:[
             {label:"Spectrum", data:[], borderColor:c.accent, pointRadius:0, borderWidth:1.4, fill:false, stepped:"middle"},
             {label:"Integration window", data:[], borderColor:c.secondary, pointRadius:0, borderWidth:2,
-             backgroundColor:"rgba(255,204,0,0.28)", fill:"origin", stepped:"middle", spanGaps:false, order:-1},
+             backgroundColor:"rgba(255,204,0,0.28)", fill:"origin", stepped:false, order:-1},
             {label:"Fit model", data:[], borderColor:c.model, pointRadius:0, borderWidth:1.5,
              borderDash:[6,3], fill:false}
           ]},
@@ -593,7 +593,11 @@
           const x = (i + 0.5) * w;
           const y = Number(hist[i]) || 0;
           spec.push({x, y});
-          windowData.push({x, y:(i >= lo && i <= hi) ? y : null});
+          // Window outline on the true bin edges [lo*w, (hi+1)*w]. Stepping through the
+          // bin centres would drop the outer half of the edge bins (half the window
+          // when it is 2 bins wide, as for HPGe).
+          // No y=0 end points: they would pull the y axis down to 0.
+          if (i >= lo && i <= hi) windowData.push({x:i * w, y}, {x:(i + 1) * w, y});
           if (model) modelData.push({x, y:model[i]});
         }
         chart.data.datasets[0].data = spec;
@@ -1138,7 +1142,7 @@
       function setDetectorLabels() {
         const labr = DETECTOR === "labr";
         document.getElementById("sidebarTitle").textContent = labr ? "LaBr DQM" : "HPGe DQM";
-        document.getElementById("switchDetector").setAttribute("href", labr ? "../STMHPGE.html" : "../STMLABR.html");
+        document.getElementById("switchDetector").setAttribute("href", labr ? "../HPGE/STMNorm.html" : "../LABR/STMNorm.html");
         document.getElementById("switchDetectorText").textContent = labr ? "Switch to HPGe" : "Switch to LaBr";
       }
 

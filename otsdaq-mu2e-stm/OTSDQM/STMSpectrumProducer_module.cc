@@ -549,14 +549,17 @@ STMSpectrumProducer::STMSpectrumProducer(Parameters const& p)
 	const int    adcMax    = cfg_.adcMax();
 	const int    adcPerBin = cfg_.adcPerBin();
 	const size_t nBins     = static_cast<size_t>((adcMax + adcPerBin - 1) / adcPerBin);
-	runHist_.assign(nBins, 0);
-	subrunHist_.assign(nBins, 0);
+	for(auto& c : channels_)
+	{
+		c.runHist.assign(nBins, 0);
+		c.subrunHist.assign(nBins, 0);
+	}
 }
 
 const char* STMSpectrumProducer::modeName() const
 { return mode_ == LineMode::SOURCE ? "SOURCE" : "BEAM"; }
 
-// Resolution parameters of the detector this instance serves.
+// Resolution parameters of the detector being analysed (activeChannel_).
 STMSpectrumProducer::Resolution STMSpectrumProducer::resolution() const
 {
 	Resolution r;
@@ -2409,22 +2412,29 @@ void STMSpectrumProducer::endThisSubRun()
 		return;
 	}
 
-	// Do not emit a detector file until this instance has identified its stream.
-	if(activeChannel_ >= 0)
+	// One snapshot per detector that has sent fragments in this run; a detector
+	// that is not connected gets no files.
+	for(int ch = 0; ch < kNumChannels; ++ch)
 	{
-		writeJson(activeChannel_,
+		const ChannelData& c = channels_[ch];
+		if(!c.seenInRun)
+		{
+			continue;
+		}
+		activeChannel_ = ch;  // resolution of this detector for the fits
+		writeJson(ch,
 		          currentRun_,
 		          currentSubrun_,
-		          runHist_,
-		          subrunHist_,
+		          c.runHist,
+		          c.subrunHist,
 		          cfg_.calibrationA(),
 		          cfg_.calibrationB(),
-		          runOverflow_,
-		          subrunOverflow_,
-		          runZero_,
-		          subrunZero_,
-		          runMalformed_,
-		          subrunMalformed_);
+		          c.runOverflow,
+		          c.subrunOverflow,
+		          c.runZero,
+		          c.subrunZero,
+		          c.runMalformed,
+		          c.subrunMalformed);
 	}
 
 	resetSubrun();
@@ -2434,9 +2444,12 @@ void STMSpectrumProducer::endThisSubRun()
 // Reset per-subrun histogram, not per-run
 void STMSpectrumProducer::resetSubrun()
 {
-	std::fill(subrunHist_.begin(), subrunHist_.end(), 0);
-	subrunOverflow_ = subrunZero_ = subrunMalformed_ = 0;
-	subrunHasData_                                   = false;
+	for(auto& c : channels_)
+	{
+		std::fill(c.subrunHist.begin(), c.subrunHist.end(), 0);
+		c.subrunOverflow = c.subrunZero = c.subrunMalformed = 0;
+	}
+	subrunHasData_ = false;
 }
 
 // Flush the subrun that is still open when the job ends; without this the last
@@ -2471,11 +2484,15 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 		}
 		currentRun_    = run;
 		currentSubrun_ = artSubrun;
-		std::fill(runHist_.begin(), runHist_.end(), 0);
-		std::fill(subrunHist_.begin(), subrunHist_.end(), 0);
-		runOverflow_ = subrunOverflow_ = runZero_ = subrunZero_ = 0;
-		runMalformed_ = subrunMalformed_ = 0;
-		subrunHasData_                   = false;
+		for(auto& c : channels_)
+		{
+			std::fill(c.runHist.begin(), c.runHist.end(), 0);
+			std::fill(c.subrunHist.begin(), c.subrunHist.end(), 0);
+			c.runOverflow = c.subrunOverflow = c.runZero = c.subrunZero = 0;
+			c.runMalformed = c.subrunMalformed = 0;
+			c.seenInRun                        = false;
+		}
+		subrunHasData_ = false;
 	}
 	else if(artSubrun > currentSubrun_)
 	{
@@ -2495,10 +2512,9 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 	const int adcMax    = cfg_.adcMax();
 	const int adcPerBin = cfg_.adcPerBin();
 
-	// Each instance sees a single detector stream (HPGe or LaBr, separate machines).
-	// Guard anyway against the end-of-subrun marker appearing in more than one
-	// container of the same event: act on it once so the subrun counter does not
-	// skip ahead and an empty snapshot is not written.
+	// The event carries the containers of both detectors. The end-of-subrun marker
+	// can appear in more than one container of the same event: act on it once so
+	// the subrun counter does not skip ahead and no empty snapshot is written.
 	bool endOfSubrunHandled = false;
 
 	auto handle = event.getValidHandle<std::vector<artdaq::Fragment>>(cfg_.moduleTag());
@@ -2532,14 +2548,8 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 			{
 				continue;
 			}
-			if(activeChannel_ < 0)
-			{
-				activeChannel_ = ch;
-			}
-			if(ch != activeChannel_)
-			{
-				continue;
-			}
+			ChannelData& c = channels_[ch];
+			c.seenInRun    = true;
 
 			if(stm.isRaw())
 			{
@@ -2565,8 +2575,8 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 			const uint8_t* dataBytes    = reinterpret_cast<const uint8_t*>(data);
 			if(data == nullptr || dataEndBytes == nullptr || dataBytes > dataEndBytes)
 			{
-				++runMalformed_;
-				++subrunMalformed_;
+				++c.runMalformed;
+				++c.subrunMalformed;
 				continue;
 			}
 			const size_t availableBytes = static_cast<size_t>(dataEndBytes - dataBytes);
@@ -2575,8 +2585,8 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 			    std::min(static_cast<size_t>(phCount), availablePairs);
 			if(pairsToRead < static_cast<size_t>(phCount))
 			{
-				++runMalformed_;
-				++subrunMalformed_;
+				++c.runMalformed;
+				++c.subrunMalformed;
 			}
 			const size_t n = 2 * pairsToRead;
 			for(size_t j = 1; j < n; j += 2)
@@ -2584,8 +2594,8 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 				const int height = -static_cast<int>(data[j]);
 				if(height == 0)
 				{
-					++runZero_;
-					++subrunZero_;
+					++c.runZero;
+					++c.subrunZero;
 					continue;
 				}
 				if(height < 0)
@@ -2594,19 +2604,19 @@ void STMSpectrumProducer::analyze(art::Event const& event)
 				}
 				if(height >= adcMax)
 				{
-					++runOverflow_;
-					++subrunOverflow_;
+					++c.runOverflow;
+					++c.subrunOverflow;
 					continue;
 				}
 				const size_t bin = static_cast<size_t>(height / adcPerBin);
-				if(bin >= runHist_.size())
+				if(bin >= c.runHist.size())
 				{
-					++runOverflow_;
-					++subrunOverflow_;
+					++c.runOverflow;
+					++c.subrunOverflow;
 					continue;
 				}
-				++runHist_[bin];
-				++subrunHist_[bin];
+				++c.runHist[bin];
+				++c.subrunHist[bin];
 			}
 		}
 	}
