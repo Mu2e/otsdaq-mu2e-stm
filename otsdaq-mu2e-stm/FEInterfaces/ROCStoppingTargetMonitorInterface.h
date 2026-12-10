@@ -48,6 +48,9 @@ public:
 
   private:
 
+  // enable/disable the DTC link to the STM ROC (see the .cc for why)
+  void setDTCLinkEnabled(bool enable, const std::string& transition);
+
   unsigned int STMParameter_1_;
   bool STMParameter_2_;
   std::string STMParameter_3_;

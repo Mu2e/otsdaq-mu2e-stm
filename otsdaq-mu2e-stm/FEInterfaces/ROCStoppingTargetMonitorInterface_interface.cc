@@ -72,14 +72,53 @@ uint16_t ROCStoppingTargetMonitorInterface::readEmulatorRegister(uint16_t addres
 }
 
 //==================================================================================================
-void ROCStoppingTargetMonitorInterface::configure(void) { return; }
+// DTC link to the STM ROC is only enabled while running to avoid FW issues: start() enables it,
+// and configure(), stop() and halt() disable it.
+void ROCStoppingTargetMonitorInterface::setDTCLinkEnabled(bool               enable,
+                                                          const std::string& transition)
+{
+	__FE_COUT_INFO__ << transition << ": " << (enable ? "Enabling" : "Disabling")
+	                 << " DTC link " << linkID_ << " for STM ROC" << __E__;
+	if(enable)
+		getDTC()->EnableLink(linkID_);
+	else
+		getDTC()->DisableLink(linkID_);
+
+	auto linkEnable = getDTC()->ReadLinkEnabled(linkID_);
+	__FE_COUT__ << transition << ": DTC link " << linkID_
+	            << " TransmitEnable=" << linkEnable.TransmitEnable
+	            << " ReceiveEnable=" << linkEnable.ReceiveEnable << __E__;
+}  // end setDTCLinkEnabled()
+
+//==================================================================================================
+void ROCStoppingTargetMonitorInterface::configure(void)
+{
+	// The DTC has checked link ready and the ROC firmware version before this;
+	// configure() may be called again on later sub-steps, which is harmless.
+	setDTCLinkEnabled(false, "Configure");
+	return;
+}
 
 //==============================================================================
 void ROCStoppingTargetMonitorInterface::halt(void)
 {
 	__COUT_INFO__ << "In ::halt()" << event_number_ << __E__;
-	//__COUT_INFO__ << "Disabling DTC link " << linkID_ << " for STM ROC" << __E__;
-	//getDTC()->DisableLink(linkID_);
+	// halt can come from Running/Paused (e.g. after an error), so make sure the
+	// link is off. Never throw here: halt must succeed.
+	try
+	{
+		setDTCLinkEnabled(false, "Halt");
+	}
+	catch(const std::exception& e)
+	{
+		__FE_COUT_WARN__ << "Halt: failed to disable DTC link " << linkID_
+		                 << " for STM ROC: " << e.what() << __E__;
+	}
+	catch(...)
+	{
+		__FE_COUT_WARN__ << "Halt: failed to disable DTC link " << linkID_
+		                 << " for STM ROC (unknown exception)" << __E__;
+	}
 	return;
 }
 
@@ -100,16 +139,25 @@ void ROCStoppingTargetMonitorInterface::resume(void)
 //==============================================================================
 void ROCStoppingTargetMonitorInterface::start(std::string runNumber)
 {
-	__FE_COUT_INFO__ << "Enabling DTC link " << linkID_ << " for STM ROC" << __E__;
-	getDTC()->EnableLink(linkID_);
+	setDTCLinkEnabled(true, "Start");
+
+	// The ROC has to lock back onto the link before the run's DTC SoftReset and
+	// the CFO run plan.
+	if(!getDTC()->WaitForLinkReady(linkID_, 500 /*us*/, 2.0 /*seconds*/))
+	{
+		__FE_SS__ << "STM ROC on DTC link " << linkID_
+		          << " was not ready 2s after enabling the link at Start." << __E__;
+		__FE_SS_THROW__;
+	}
+	__FE_COUT_INFO__ << "Start: DTC link " << linkID_ << " for STM ROC is ready."
+	                 << __E__;
 	return;
 }
 
 //==============================================================================
 void ROCStoppingTargetMonitorInterface::stop(void)
 {
-	//__FE_COUT_INFO__ << "Disabling DTC link " << linkID_ << " for STM ROC" << __E__;
-	//getDTC()->DisableLink(linkID_);
+	setDTCLinkEnabled(false, "Stop");
 	return;
 }
 

@@ -168,6 +168,7 @@ void STMDAQSupervisor::transitionStopping(toolbox::Event::Reference e)
 	if(stopIteration == stmDaqStopIteration)
 	{
 		__SUP_COUT_INFO__ << "Stopping STM DAQ at stop step " << stopIteration << __E__;
+		std::this_thread::sleep_for(std::chrono::milliseconds(2500));
 
 		stop::trigger_user_stop();
 
