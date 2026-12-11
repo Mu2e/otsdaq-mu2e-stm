@@ -391,10 +391,8 @@
               ...lineOpts,
               scales: {
                   x: axis(c, xTitle, {type:"linear"}),
-                  y: axis(c, "Samples / bin", {type:"logarithmic", ticks:{color:c.text, callback: v => {
-                      const l = Math.log10(v);  // decades only: 1, 10, 100, 1000, 1e4, ...
-                      return Math.abs(l - Math.round(l)) > 1e-9 ? "" : v < 1e4 ? String(Math.round(v)) : "1e" + Math.round(l);
-                  }}})
+                  y: axis(c, "Samples / bin", {type:"linear", beginAtZero:true,
+                                               ticks:{color:c.text, callback: v => Number(v).toExponential(1)}})
               },
               plugins: {legend: {display:false}}
           });
@@ -475,11 +473,11 @@
               const first = Number(h?.first_adc) || 0, w = Number(h?.bin_width) || 1;
               // bin k covers first + k w .. first + (k+1) w - 1: plot at its centre
               const xAt = k => first + k * w + (w - 1) / 2;
-              ch.data.datasets[0].data = counts.map((v, k) => ({x: xAt(k), y: v > 0 ? v : null}));
+              ch.data.datasets[0].data = counts.map((v, k) => ({x: xAt(k), y: v}));
               const norm = samples * w / (Math.sqrt(2 * Math.PI) * sigma);
               ch.data.datasets[1].data = sigma > 0 ? counts.map((_, k) => {
                   const g = norm * Math.exp(-0.5 * ((xAt(k) - centre) / sigma) ** 2);
-                  return {x: xAt(k), y: g >= 0.5 ? g : null};
+                  return {x: xAt(k), y: g};
               }) : [];
               ch.update();
           };
