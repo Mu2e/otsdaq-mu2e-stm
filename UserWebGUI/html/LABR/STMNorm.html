@@ -85,6 +85,7 @@
       .peak-chart-wrap { position:relative; height:280px; }
       /* Pull distribution under the peak fit. */
       .pull-chart-wrap { position:relative; height:170px; margin-top:6px; }
+      .pull-note { font-size:12px; opacity:0.75; margin-top:4px; }
       /* Per-peak numbers under the plots: one row for the fit, one for the pulls. */
       .peak-stats { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 10px;
                     margin-top:6px; font-size:12px; font-variant-numeric:tabular-nums; }
@@ -271,6 +272,7 @@
           </div>
           <div class="peak-chart-wrap"><canvas id="runPeakChart"></canvas></div>
           <div class="pull-chart-wrap"><canvas id="runPullChart"></canvas></div>
+          <div class="hint pull-note">Pull = (N<sub>D</sub> − N<sub>F</sub>)/√N<sub>F</sub> per bin in the line's fit window (N<sub>D</sub> data, N<sub>F</sub> fit); a good fit gives mean 0, RMS 1.</div>
           <div class="hint" id="runPeakInfo"></div>
         </div>
       </div>
@@ -304,6 +306,7 @@
           </div>
           <div class="peak-chart-wrap"><canvas id="subrunPeakChart"></canvas></div>
           <div class="pull-chart-wrap"><canvas id="subrunPullChart"></canvas></div>
+          <div class="hint pull-note">Pull = (N<sub>D</sub> − N<sub>F</sub>)/√N<sub>F</sub> per bin in the line's fit window (N<sub>D</sub> data, N<sub>F</sub> fit); a good fit gives mean 0, RMS 1.</div>
           <div class="hint" id="subrunPeakInfo"></div>
         </div>
       </div>
@@ -369,8 +372,8 @@
         return {
           text: light ? "#111" : "#eee",
           grid: light ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.2)",
-          accent: "#00e5ff",
-          secondary: "#ffcc00",
+          accent: light ? "#006b7a" : "#00e5ff",
+          secondary: light ? "#8a5a00" : "#ffcc00",
           model: light ? "#c2410c" : "#ff9f43"
         };
       }
@@ -472,7 +475,7 @@
             animation:false,
             parsing:false,
             scales:{
-              x:{type:"linear", min:-PULL_RANGE, max:PULL_RANGE, ...axisStyle(c, "Pull (data − model)/√model"),
+              x:{type:"linear", min:-PULL_RANGE, max:PULL_RANGE, ...axisStyle(c, "Pull (σ)"),
                  ticks:{color:c.text, font:{size:9}, stepSize:1}},
               y:{type:"linear", beginAtZero:true, ...axisStyle(c, "Bins"),
                  ticks:{color:c.text, font:{size:9}, maxTicksLimit:4, precision:0}}
@@ -499,7 +502,7 @@
           type:"line",
           data:{labels:[], datasets:[
             {label:"Cumulative run Nμ", data:[], borderColor:c.accent, pointRadius:2, borderWidth:2, fill:false},
-            {label:"+1σ", data:[], borderColor:c.accent, pointRadius:() => currentMode === "SOURCE" ? 2 : 0, borderWidth:1, borderDash:[4,4], fill:false},
+            {label:"+1σ", data:[], borderColor:c.accent, pointRadius:() => stmReportsIntegrals(currentMode) ? 2 : 0, borderWidth:1, borderDash:[4,4], fill:false},
             {label:"−1σ", data:[], borderColor:c.accent, pointRadius:0, borderWidth:1, borderDash:[4,4], fill:false}
           ]},
           options:{
@@ -538,7 +541,9 @@
       }
 
       // ===== Spectrum views =================================================
-      function updateSpectrumChart(chart, spectrum) {
+      // rangeSpectrum: the spectrum the lower x bound is taken from (the run
+      // spectrum, so the subrun plot shares its range).
+      function updateSpectrumChart(chart, spectrum, rangeSpectrum = spectrum) {
         if (!spectrum || !Array.isArray(spectrum.histogram)) return;
         const w = Number(spectrum.adc_per_bin) || 1;
         const hist = spectrum.histogram.map(v => Number(v) || 0);
@@ -549,10 +554,18 @@
         const model = stmFitModel(spectrum);
         chart.data.datasets[1].data = model ? model.map((y, i) => ({x:xAt(i), y})) : [];
 
-        // Show 50 keV-3 MeV when calibrated, otherwise the full ADC range (kept while zoomed in).
-        setChartXRange(chart, cal ? 50 : 0, cal ? 3000 : hist.length * w);
+        // From the start of the data, rounded down to a hundred, to the end of the
+        // histogram (adc_max), rounded up to a hundred; in keV when calibrated,
+        // else in ADC. Kept while zoomed in.
+        const rangeHist = Array.isArray(rangeSpectrum?.histogram) ? rangeSpectrum.histogram : hist;
+        const startADC = stmSpectrumStartADC(rangeHist, Number(rangeSpectrum?.adc_per_bin) || w);
+        const xLow = startADC < 0 ? 0 : floorToHundred(cal ? cal.a * startADC + cal.b : startADC);
+        const adcMax = Number(spectrum.adc_max) || hist.length * w;
+        const xHigh = ceilToHundred(cal ? cal.a * adcMax + cal.b : adcMax);
+        setChartXRange(chart, xLow, xHigh);
         chart.options.scales.x.title.text = cal ?
-          "Energy (keV; 50–3000)" : "ADC (calibration unavailable; full range)";
+          `Energy (keV; ${xLow}–${xHigh})` :
+          `ADC (calibration unavailable; ${xLow}–${xHigh})`;
         chart.update("none");
       }
 
@@ -679,9 +692,9 @@
           '<th>Gross</th><th>Background</th><th>Net</th>' +
           '<th>Significance</th>' +
           // SOURCE shows the integral (Net) only; the corrected per-line values stay in the JSON.
-          (currentMode === "SOURCE" ? '' : '<th>Nμ from line</th>') + '</tr></thead><tbody>';
+          (stmReportsIntegrals(currentMode) ? '' : '<th>Nμ from line</th>') + '</tr></thead><tbody>';
         for (const line of norm.lines) {
-          const nmuCell = line.contributes_to_nmu ?
+          const nmuCell = stmIsMainLine(line) ?
             formatWithError(line.nmu_contribution, line.nmu_contribution_error, 3) : 'diagnostic';
           html += '<tr><td><b>' + escapeHtml(line.name) + '</b></td>' +
             '<td>' + escapeHtml(line.status || '--') + '</td>' +
@@ -693,7 +706,7 @@
               (line.background_method === 'sideband' ? ' <span title="local fit unavailable: flat sideband average">(sideband)</span>' : '') + '</td>' +
             '<td><b>' + formatWithError(line.net, line.net_error, 0) + '</b></td>' +
             '<td>' + formatNumber(line.significance, 2) + '</td>' +
-            (currentMode === "SOURCE" ? '' : '<td>' + nmuCell + '</td>') + '</tr>';
+            (stmReportsIntegrals(currentMode) ? '' : '<td>' + nmuCell + '</td>') + '</tr>';
         }
         html += '</tbody></table>';
         target.innerHTML = html;
@@ -707,12 +720,13 @@
       }
 
       function statusMessage(status, normalization) {
-        if (currentMode === "SOURCE") {
+        if (stmReportsIntegrals(currentMode)) {
           switch (status) {
             case "SUCCESS": return normLinesText(normalization, " and ") + " lines both significant.";
             case "PARTIAL": return "Only one normalization line is significant.";
             case "CALIBRATION_INVALID":
-              return "Source calibration not confirmed by the " + normLinesText(normalization, " / ") + " lines (" +
+              return (currentMode === "BACKGROUND" ? "Calibration" : "Source calibration") +
+                     " not confirmed by the " + normLinesText(normalization, " / ") + " lines (" +
                      (normalization?.calibration_status || "unknown") + "); integral counts may be off-peak.";
           }
         }
@@ -779,13 +793,20 @@
             escapeHtml(formatNumber(res["fwhm_keV_" + l.key], 2)) + " keV</td></tr>").join("") +
           "</tbody></table>";
 
+        if (lineSet.mode === "BACKGROUND") {
+          document.getElementById("factorSummary").innerHTML =
+            '<div class="factor-note">Background mode: the lines monitor the calibration only; ' +
+            "nothing is normalized. Net counts in ±" + escapeHtml(String(normalization.integration_sigma ?? "--")) +
+            "σ are shown for reference.</div>";
+          return;
+        }
         const f = normalization.factors || {};
         // Formula as a stacked fraction, then a symbol table: global factors span
         // both line columns, line factors get one column per normalization line.
         // SOURCE: source in front of the detector, so no C_GA / ε_alg / C_PU.
         const sub = (sym, i) => sym + "<sub>" + i + "</sub>";
         const val = v => escapeHtml(Number.isFinite(Number(v)) ? String(Number(v)) : "--");
-        const source = lineSet.mode === "SOURCE";
+        const source = stmReportsIntegrals(lineSet.mode);
         const normLines = [n1, n2].filter(Boolean);
         const frac = (lhs, num, den) => '<div class="formula"><span>' + lhs + ' =</span>' +
           '<span class="frac"><span class="num">' + num + '</span><span class="den">' + den +
@@ -817,7 +838,7 @@
       // One history point from a history.jsonl entry or a snapshot's normalization.run
       // (both carry nmu, nmu_error and lines[].net/net_error).
       function historyPoint(subrun, runNorm, lineSet) {
-        if (currentMode === "SOURCE") {
+        if (stmReportsIntegrals(currentMode)) {
           const integrals = stmLineIntegrals(runNorm, lineSet);
           if (integrals.every(x => x.net === null)) return null;
           return {label:String(subrun), subrun, series:integrals.map(x => x.net), errors:integrals.map(x => x.error)};
@@ -866,7 +887,7 @@
       function drawHistory(snapshot, lineSet) {
         const points = historyPoints;
         historyChart.data.labels = points.map(p => p.label);
-        if (currentMode === "SOURCE") {
+        if (stmReportsIntegrals(currentMode)) {
           const integrals = stmLineIntegrals(snapshot.normalization?.run, lineSet);
           integrals.forEach((x, k) => {
             historyChart.data.datasets[k].label = "Cumulative " + x.label + " integral";
@@ -915,7 +936,7 @@
                (x.error !== null && x.error > 0 ? " ± " + stmFormatCounts(x.error) : "")).join("\n");
         const integralsSub = "net counts (background subtracted, ±" +
           formatNumber(normalization.integration_sigma, 1) + "σ)";
-        const source = currentMode === "SOURCE";
+        const source = stmReportsIntegrals(currentMode);
         for (const id of ["runNmu", "subrunNmu"]) document.getElementById(id).style.whiteSpace = source ? "pre-line" : "";
         document.getElementById("runNmu").textContent = source ? integralsText(runNorm) :
           formatWithError(runNorm.nmu, runNorm.nmu_error, 4);
@@ -942,7 +963,7 @@
 
         updateCalibrationAndFactors(snapshot);
         updateSpectrumChart(runSpectrumChart, spectrum.run);
-        updateSpectrumChart(subrunSpectrumChart, spectrum.subrun);
+        updateSpectrumChart(subrunSpectrumChart, spectrum.subrun, spectrum.run);
         renderLineTable("runLineTable", runNorm);
         renderLineTable("subrunLineTable", subrunNorm);
         updateLineSelectors(snapshot);
@@ -1079,7 +1100,7 @@
 
       function saveHistoryCsv() {
         if (!latestSnapshot || !historyPoints.length) return;
-        if (currentMode === "SOURCE") {
+        if (stmReportsIntegrals(currentMode)) {
           const labels = stmLineSet(latestSnapshot).norm.map(l => l.label);
           const header = ["run", "subrun"];
           labels.forEach(l => header.push(l + " net", l + " net_error"));
@@ -1106,7 +1127,7 @@
                      (Number.isFinite(ts) ? ", written " + new Date(ts * 1000).toLocaleString() : "")];
         for (const [label, norm] of [["Run (cumulative)", normalization.run], ["Subrun " + snap.subrun, normalization.subrun]]) {
           if (!norm) continue;
-          if (lineSet.mode === "SOURCE") {
+          if (stmReportsIntegrals(lineSet.mode)) {
             out.push(label + ": " + stmLineIntegrals(norm, lineSet).map(x =>
               x.label + " net " + formatWithError(x.net, x.error, 0)).join("; ") + " [" + (norm.status || "--") + "]");
           } else {
@@ -1118,7 +1139,7 @@
         const lines = Array.isArray(normalization.run?.lines) ? normalization.run.lines : [];
         for (const line of lines) {
           out.push("  " + line.name + ": net " + formatWithError(line.net, line.net_error, 0) +
-                   ", " + formatNumber(line.significance, 1) + "σ" + (line.contributes_to_nmu ? "" : " (check)"));
+                   ", " + formatNumber(line.significance, 1) + "σ" + (stmIsMainLine(line) ? "" : " (check)"));
         }
         out.push("Calibration: " + (normalization.calibration_status || "--"));
         return out.join("\n");

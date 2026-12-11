@@ -488,3 +488,41 @@ i[data-lucide] {
     flex-shrink: 0;
     font-size: 12px;
 }
+
+/* ===== Light mode: readable state colours =====
+   The dark-mode greens/oranges (#4caf50, #ff9800) have only ~2:1 contrast on the
+   light card background. In light mode every state colour is a darker shade
+   with >= 4.5:1 on the cards and backgrounds, and small explanatory text is
+   full opacity and semi-bold instead of faded. */
+body.light,
+.light body {
+    --state-ok: #1b5e20;
+    --state-warn: #8a4200;
+    --state-bad: #a31515;
+}
+
+.light .ok   { color: var(--state-ok); }
+.light .warn { color: var(--state-warn); }
+.light .bad  { color: var(--state-bad); }
+
+.light .status-box.ok   { color: var(--state-ok);   border-color: var(--state-ok); background: var(--bg-card); }
+.light .status-box.warn { color: var(--state-warn); border-color: var(--state-warn); background: var(--bg-card); }
+.light .status-box.bad  { color: var(--state-bad);  border-color: var(--state-bad); background: var(--bg-card); }
+
+.light #alarms .ok i   { color: var(--state-ok); }
+.light #alarms .warn i { color: var(--state-warn); }
+.light #alarms .bad i  { color: var(--state-bad); }
+
+.light .card.warn::after { color: var(--state-warn); }
+.light .card.bad::after  { color: var(--state-bad); }
+
+.light .card .sub {
+    opacity: 1;
+    font-weight: 600;
+}
+
+.light .card h3,
+.light .section-title {
+    opacity: 1;
+    font-weight: 700;
+}

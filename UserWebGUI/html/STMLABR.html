@@ -139,7 +139,7 @@
                   updateTabTitle(data, "stopped");
 
               } else if (hasAlarm) {
-                  statusBox.classList.add("bad");
+                  statusBox.classList.add(alarmLevel(data)); // "bad" red, warnings amber
 
                   statusBox.innerHTML = `
                       <span>Run ${run}.${subrun} | ${outdated ? DQM_OUTDATED_TEXT + " | " : ""}${badKeys.map(formatAlarm).join(", ")}</span>

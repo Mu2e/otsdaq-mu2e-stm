@@ -291,3 +291,15 @@ i[data-lucide] {
     color: #ff9f4d;
     font-weight: 600;
 }
+
+/* ===== Light mode: readable state colours (see stm_dqm.css) ===== */
+body.light,
+.light body {
+    --state-ok: #1b5e20;
+    --state-warn: #8a4200;
+    --state-bad: #a31515;
+}
+.light .status-box.ok,   .light .port-item .ok,   .light .ok   { color: var(--state-ok); }
+.light .status-box.warn, .light .port-item .warn, .light .warn { color: var(--state-warn); }
+.light .status-box.bad,  .light .port-item .bad,  .light .bad  { color: var(--state-bad); }
+.light .sub-text { opacity: 1; font-weight: 600; }

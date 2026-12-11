@@ -37,6 +37,11 @@
       .hint { font-size:12px; opacity:0.7; margin-top:6px; line-height:1.4; }
       .zoom-hint { font-size:11px; opacity:0.55; margin-top:4px; }
       .view-controls select { padding:3px 6px; }
+      .diag-section { margin-top:15px; padding:10px 12px 4px; border:1px dashed rgba(158,158,158,0.6); border-radius:8px; }
+      .diag-section h3 { margin:0 0 4px; }
+      .diag-section .card { border-left:4px solid #9e9e9e; }
+      .diag-tag { font-size:11px; padding:2px 8px; border-radius:10px; background:rgba(158,158,158,0.25); margin-left:8px; vertical-align:middle; }
+      .diag-numbers { font-family:Inconsolata, monospace; font-size:13px; margin:6px 0 10px; }
       .snapshot-warning { margin:8px 0; padding:8px 12px; border-radius:6px; border-left:4px solid #ff9800;
                           background:rgba(255,152,0,0.12); font-size:13px; }
     </style>
@@ -171,6 +176,45 @@
         </div>
       </div>
 
+      <div class="diag-section" id="baselineSection">
+        <h3>Baseline — rough diagnostic <span class="diag-tag">not used in any fit</span></h3>
+        <div class="hint">Computed by the spectrum producer from the raw waveforms of the
+          <b>non-prescaled RAW windows only</b> (a small sample of the data, see below). This is
+          <b>not</b> the DAQ's baseline (baseline.cc, used for the pulse finding) and it is
+          not used in any fit, calibration or normalization: it is a rough check of the
+          baseline level and noise. Values in ADC; follows the Run / Subrun selection above.
+          Code occupancy: share of the baseline samples on codes ≡ 0, 1, 2, 3 (mod 4), relative to
+          equal code widths; it measures the ADC's differential non-linearity (DNL). It averages out
+          in pulse heights (many samples per pulse); it matters only for single-sample quantities.</div>
+        <div class="diag-numbers" id="baselineNumbers">--</div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
+          <div class="card">
+            <div class="card-head">
+              <h3>Baseline samples (bins of 4 ADC codes)</h3>
+              <div><button type="button" onclick="baselineChart.resetZoom()">Reset Zoom</button>
+                <button type="button" onclick="savePng(baselineChart, 'baseline_samples')">PNG</button></div>
+            </div>
+            <canvas id="baselineChart"></canvas>
+            <div class="hint">All samples of the kept windows, in bins of whole multiples of 4 codes so the
+              ADC's uneven code widths (the code occupancy above) do not show as a comb. Dashed: Gaussian with the robust
+              spread (1.4826 × median absolute deviation) around the median. Long tails:
+              pulses and pile-up (high side for positive pulses, low side if inverted);
+              a core much wider than the fast noise: slow baseline wander.</div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Sample-to-sample differences</h3>
+              <div><button type="button" onclick="diffChart.resetZoom()">Reset Zoom</button>
+                <button type="button" onclick="savePng(diffChart, 'baseline_differences')">PNG</button></div>
+            </div>
+            <canvas id="diffChart"></canvas>
+            <div class="hint">Differences of consecutive samples. Slow wander cancels here, so the
+              width gives the fast (electronic) noise: σ<sub>fast</sub> = robust width / √2.
+              Dashed: Gaussian with width √2 σ<sub>fast</sub>.</div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <h3>Peaks</h3>
         <div id="peakTable"></div>
@@ -184,7 +228,7 @@
 
       const DETECTOR = getDetector();
       const POLL_MS = 2000;
-      let chart, calibChart, resChart, residualChart, fftChart, resHistChart;
+      let chart, calibChart, resChart, residualChart, fftChart, resHistChart, baselineChart, diffChart;
       let latestSnapshot = null;
       let lastSnapshotKey = null;
       let polling = false;
@@ -199,8 +243,8 @@
           return {
               text: light ? "#111" : "#eee",
               grid: light ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.2)",
-              accent: "#00e5ff",
-              secondary: "#ffcc00",
+              accent: light ? "#006b7a" : "#00e5ff",
+              secondary: light ? "#8a5a00" : "#ffcc00",
               model: light ? "#c2410c" : "#ff9f43"
           };
       }
@@ -343,12 +387,32 @@
               }
           });
 
+          const baselineOpts = xTitle => ({
+              ...lineOpts,
+              scales: {
+                  x: axis(c, xTitle, {type:"linear"}),
+                  y: axis(c, "Samples / bin", {type:"logarithmic", ticks:{color:c.text, callback: v => {
+                      const l = Math.log10(v);  // decades only: 1, 10, 100, 1000, 1e4, ...
+                      return Math.abs(l - Math.round(l)) > 1e-9 ? "" : v < 1e4 ? String(Math.round(v)) : "1e" + Math.round(l);
+                  }}})
+              },
+              plugins: {legend: {display:false}}
+          });
+          const baselineSets = () => ({datasets: [
+              {label:"Data", data:[], pointRadius:0, borderWidth:1, borderColor:stmThemeColor("#9e9e9e"), stepped:"middle"},
+              {label:"Gaussian", data:[], pointRadius:0, borderWidth:1.5, borderColor:c.model, borderDash:[6,3]}
+          ]});
+          baselineChart = new Chart(document.getElementById("baselineChart"),
+                                    {type:"line", data:baselineSets(), options:baselineOpts("ADC")});
+          diffChart = new Chart(document.getElementById("diffChart"),
+                                {type:"line", data:baselineSets(), options:baselineOpts("ADC difference (sample i+1 − sample i)")});
+
           // stm_dqm.js toggleTheme() recolours these through applyThemeToChart().
-          window.charts = [chart, calibChart, residualChart, fftChart, resHistChart, resChart];
+          window.charts = [chart, calibChart, residualChart, fftChart, resHistChart, resChart, baselineChart, diffChart];
 
           // Zoom/pan on the ADC plots; log/linear as last chosen in this browser
           // (spectrum: log by default, FFT: linear by default).
-          [chart, residualChart, fftChart].forEach(enableChartZoom);
+          [chart, residualChart, fftChart, baselineChart, diffChart].forEach(enableChartZoom);
           document.querySelectorAll("[data-zoom-hint]").forEach(el => el.textContent = STM_ZOOM_HINT);
           setChartLogY(chart, "spectra.spectrum", getStmSetting("log.spectra.spectrum", true));
           setChartLogY(fftChart, "spectra.fft", getStmSetting("log.spectra.fft", false));
@@ -375,7 +439,56 @@
           return latestSnapshot?.spectrum?.[currentView()] || null;
       }
 
+      // Rough baseline diagnostic of the shown run / subrun (snapshot.baseline).
+      function renderBaseline() {
+          const el = document.getElementById("baselineNumbers");
+          const all = latestSnapshot?.baseline;
+          const clear = text => {
+              el.textContent = text;
+              for (const ch of [baselineChart, diffChart]) {
+                  ch.data.datasets.forEach(d => d.data = []);
+                  ch.update();
+              }
+          };
+          if (!all) return clear("Not in this snapshot (written by an older producer).");
+          if (!all.enabled) return clear("Disabled in the producer (baselineDiagnostic: false).");
+          const view = currentView();
+          const b = all[view];
+          const s = b?.stats;
+          const windows = Number(b?.windows) || 0, prescaled = Number(b?.prescaled_windows) || 0;
+          const samples = Number(b?.samples) || 0;
+          // 300 MHz ADC: samples -> ms of waveform
+          const count = n => Number(n).toLocaleString();
+          const used = `${count(windows)} of ${count(windows + prescaled)} windows` +
+                       (windows ? ` (1 in ${Math.round((windows + prescaled) / windows)}), ` : ", ") +
+                       `${(samples / 1e6).toFixed(1)} M samples ≈ ${(samples / 3e5).toFixed(1)} ms of waveform`;
+          const scope = view === "run" ? "run (cumulative)" : "subrun";
+          if (!s?.valid) return clear(`Too few non-prescaled RAW samples in this ${scope} for a baseline (${used}).`);
+          const occ = Array.isArray(s.code_occupancy_mod4) ? s.code_occupancy_mod4.map(v => Number(v).toFixed(2)).join(" / ") : "--";
+          el.innerHTML = escapeHtml(`${scope}: median ${fmt(s.median_adc, 1)} ADC · fast noise σ ${fmt(s.fast_noise_adc, 2)} ADC · ` +
+              `spread σ ${fmt(s.spread_adc, 1)} ADC · beyond ±5σ_fast: below ${fmt(100 * s.low_fraction, 2)}%, ` +
+              `above ${fmt(100 * s.high_fraction, 2)}% · from ${used}`) +
+              `<br>ADC code occupancy, code mod 4 = 0 / 1 / 2 / 3: <b>${escapeHtml(occ)}</b>` +
+              ` (1 = equal; max deviation ${fmt(Number(s.dnl_max_deviation) * 100, 0)}%)`;
+          const draw = (ch, h, centre, sigma) => {
+              const counts = Array.isArray(h?.counts) ? h.counts.map(v => Number(v) || 0) : [];
+              const first = Number(h?.first_adc) || 0, w = Number(h?.bin_width) || 1;
+              // bin k covers first + k w .. first + (k+1) w - 1: plot at its centre
+              const xAt = k => first + k * w + (w - 1) / 2;
+              ch.data.datasets[0].data = counts.map((v, k) => ({x: xAt(k), y: v > 0 ? v : null}));
+              const norm = samples * w / (Math.sqrt(2 * Math.PI) * sigma);
+              ch.data.datasets[1].data = sigma > 0 ? counts.map((_, k) => {
+                  const g = norm * Math.exp(-0.5 * ((xAt(k) - centre) / sigma) ** 2);
+                  return {x: xAt(k), y: g >= 0.5 ? g : null};
+              }) : [];
+              ch.update();
+          };
+          draw(baselineChart, b.samples_hist, Number(s.median_adc), Number(s.spread_adc));
+          draw(diffChart, b.diffs_hist, 0, Math.SQRT2 * Number(s.fast_noise_adc));
+      }
+
       function render() {
+          renderBaseline();
           const snapshot = latestSnapshot;
           const spec = currentSpectrum();
           if (!snapshot || !spec || !Array.isArray(spec.histogram)) return;
@@ -387,10 +500,16 @@
           const cal = stmCalibration(spec);
           const peaks = Array.isArray(spec.peaks) ? spec.peaks : [];
 
-          // ADC plots span exactly the histogram range (kept while zoomed in)
+          // Spectrum and residual plots: from the start of the run spectrum's data
+          // (also for the subrun view), rounded down to a hundred, to adc_max
+          // rounded up to a hundred (kept while zoomed in)
           const adcMax = Number(spec.adc_max) || hist.length * w;
-          setChartXRange(chart, 0, adcMax);
-          setChartXRange(residualChart, 0, adcMax);
+          const runSpec = snapshot.spectrum?.run;
+          const rangeHist = Array.isArray(runSpec?.histogram) ? runSpec.histogram : hist;
+          const xLow = floorToHundred(stmSpectrumStartADC(rangeHist, Number(runSpec?.adc_per_bin) || w));
+          const xHigh = ceilToHundred(adcMax);
+          setChartXRange(chart, xLow, xHigh);
+          setChartXRange(residualChart, xLow, xHigh);
           calibChart.options.scales.x.min = 0;
           calibChart.options.scales.x.max = adcMax;
 
@@ -441,10 +560,12 @@
           resChart.update("none");
 
           // One-line legend for the dashed model, per the producer's mode
-          document.getElementById("modelHint").textContent =
-              spec.background_fit?.model === "none"
-                ? "Dashed: fit model, shown only around each source line. Residuals = (data − fit) / √fit."
-                : "Dashed: fit model (continuum + peaks). Residuals = (data − fit) / √fit.";
+          // N_D, N_F: data and fit counts per bin
+          document.getElementById("modelHint").innerHTML =
+              (spec.background_fit?.model === "none"
+                ? "Dashed: fit model, shown only around each source line."
+                : "Dashed: fit model (continuum + peaks).") +
+              " Residual = (N<sub>D</sub> − N<sub>F</sub>)/√N<sub>F</sub> per bin (N<sub>D</sub> data, N<sub>F</sub> fit).";
 
           // Calibration text
           const calInfo = spec.calibration || {};

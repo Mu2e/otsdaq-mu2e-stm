@@ -278,6 +278,7 @@ STMDQMJsonProducer::STMDQMJsonProducer(Parameters const& p)
 	requirePositive("maxClockDriftPpm", cfg_.maxClockDriftPpm());
 	requireNonNegative("minPulseRate", cfg_.minPulseRate());
 	requireNonNegative("maxPulseRate", cfg_.maxPulseRate());
+	requirePositive("pulseRateWindowSeconds", cfg_.pulseRateWindowSeconds());
 	if(cfg_.maxPulseRate() > 0.0 && cfg_.maxPulseRate() <= cfg_.minPulseRate())
 		throw cet::exception("Configuration")
 		    << "STMDQMJsonProducer: maxPulseRate must be above minPulseRate\n";
@@ -343,8 +344,28 @@ STMDQMJsonProducer::Metrics STMDQMJsonProducer::computeMetrics(Counters const& c
 	return m;
 }
 
+// Add one closed interval to the pulse-rate sum; once it holds
+// pulseRateWindowSeconds of live time, judge the rate and start a new sum.
+void STMDQMJsonProducer::judgePulseRate(ChannelState&   s,
+                                        Counters const& w,
+                                        Metrics const&  m) const
+{
+	s.ratePulses += w.pulses;
+	s.rateLiveSeconds += m.liveSeconds;
+	if(s.rateLiveSeconds < cfg_.pulseRateWindowSeconds())
+		return;
+	const double rate    = static_cast<double>(s.ratePulses) / s.rateLiveSeconds;
+	const double minRate = cfg_.minPulseRate(), maxRate = cfg_.maxPulseRate();
+	s.pulseRateAlarm = (minRate > 0.0 && rate < minRate) || (maxRate > 0.0 && rate > maxRate);
+	s.rateJudged        = true;
+	s.judgedPulseRate   = rate;
+	s.judgedLiveSeconds = s.rateLiveSeconds;
+	s.ratePulses        = 0;
+	s.rateLiveSeconds   = 0.0;
+}
+
 std::array<bool, STMDQMJsonProducer::kNumAlarms> STMDQMJsonProducer::evaluateAlarms(
-    Counters const& c, Metrics const& m) const
+    Counters const& c, Metrics const& m, bool pulseRateAlarm) const
 {
 	std::array<bool, kNumAlarms> a{};
 	a[kHeaderError]      = c.headerErrors > 0;
@@ -356,9 +377,8 @@ std::array<bool, STMDQMJsonProducer::kNumAlarms> STMDQMJsonProducer::evaluateAla
 	                       std::abs(m.clockDriftPpm) > cfg_.maxClockDriftPpm();
 	a[kDataFlag]         = c.badDataFlags + c.missingFlags > 0;
 	a[kRawLength]        = c.rawLengthErrors > 0;
-	const double minRate = cfg_.minPulseRate(), maxRate = cfg_.maxPulseRate();
-	a[kPulseRate] = c.events > 0 && ((minRate > 0.0 && m.pulseRate < minRate) ||
-	                                 (maxRate > 0.0 && m.pulseRate > maxRate));
+	// Judged over pulseRateWindowSeconds of live time (judgePulseRate).
+	a[kPulseRate] = pulseRateAlarm;
 	// Deliberately disabled: the spill flag is not yet used in the data. Once it
 	// is, define and test a criterion (e.g. ewtTransitionIssues > 0).
 	a[kTransition] = false;
@@ -429,7 +449,15 @@ void STMDQMJsonProducer::writeStatusJson(int                 ch,
 	    << ",\"pulses_per_event\":" << Num{m.pulsesPerEvent}
 	    << ",\"zs_regions_per_event\":" << Num{m.zsRegionsPerEvent}
 	    << ",\"zs_occupancy\":" << Num{m.zsOccupancy}
-	    << ",\"live_seconds\":" << Num{m.liveSeconds} << "},\n";
+	    << ",\"live_seconds\":" << Num{m.liveSeconds};
+	// Rate the pulse_rate_error alarm was last judged on; null before the first
+	// pulseRateWindowSeconds of live time of the run.
+	out << ",\"pulse_rate_judged_hz\":";
+	if(s.rateJudged)
+		out << Num{s.judgedPulseRate};
+	else
+		out << "null";
+	out << ",\"pulse_rate_judged_live_s\":" << Num{s.judgedLiveSeconds} << "},\n";
 
 	// "end" is the current spill flag (true = on spill), as read by the pages.
 	out << "\"spill\":{\"end\":" << jsonBool(onSpill)
@@ -464,7 +492,8 @@ void STMDQMJsonProducer::writeStatusJson(int                 ch,
 	    << ",\"max_lost_fraction\":" << cfg_.maxLostFraction()
 	    << ",\"max_clock_drift_ppm\":" << cfg_.maxClockDriftPpm()
 	    << ",\"min_pulse_rate_hz\":" << cfg_.minPulseRate()
-	    << ",\"max_pulse_rate_hz\":" << cfg_.maxPulseRate() << "}\n";
+	    << ",\"max_pulse_rate_hz\":" << cfg_.maxPulseRate()
+	    << ",\"pulse_rate_window_s\":" << cfg_.pulseRateWindowSeconds() << "}\n";
 	out << "}\n";
 
 	writeFileAtomically(makeJsonPath(ch), out.str());
@@ -510,7 +539,8 @@ void STMDQMJsonProducer::closeInterval(
 {
 	const double  seconds = std::chrono::duration<double>(now - s.lastWrite).count();
 	const Metrics m       = computeMetrics(s.window, seconds);
-	const auto    alarms  = evaluateAlarms(s.window, m);
+	judgePulseRate(s, s.window, m);
+	const auto alarms = evaluateAlarms(s.window, m, s.pulseRateAlarm);
 
 	if(alarms != s.alarms)
 	{
@@ -545,7 +575,9 @@ void STMDQMJsonProducer::closeInterval(
 		      << ",\"raw_length_errors\":" << w.rawLengthErrors
 		      << ",\"lost_fraction\":" << Num{m.lostFraction}
 		      << ",\"clock_drift_ppm\":" << Num{m.clockDriftPpm}
-		      << ",\"pulse_rate_hz\":" << Num{m.pulseRate} << "}}";
+		      << ",\"pulse_rate_hz\":" << Num{m.pulseRate}
+		      << ",\"pulse_rate_judged_hz\":" << Num{s.judgedPulseRate}
+		      << ",\"pulse_rate_judged_live_s\":" << Num{s.judgedLiveSeconds} << "}}";
 		s.alarmBuffer.push_back(entry.str());
 	}
 	s.alarms = alarms;

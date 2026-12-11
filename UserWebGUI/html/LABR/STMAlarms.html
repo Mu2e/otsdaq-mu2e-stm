@@ -302,11 +302,11 @@
 
           if (autoRefresh) {
               status.textContent = "LIVE";
-              status.style.color = "#4caf50";
+              status.style.color = "var(--state-ok, #4caf50)";
               btn.textContent = "Pause Live";
           } else {
               status.textContent = "PAUSED";
-              status.style.color = "#ff9800";
+              status.style.color = "var(--state-warn, #ff9800)";
               btn.textContent = "Resume Live";
           }
       }

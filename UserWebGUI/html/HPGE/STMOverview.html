@@ -171,7 +171,7 @@
                   setCard("shiftNorm1", fmtShift(beam?.shiftNorm1.value ?? null), beam?.shiftNorm1.state ?? "warn");
                   setCard("shiftNorm2", fmtShift(beam?.shiftNorm2.value ?? null), beam?.shiftNorm2.state ?? "warn");
                   // SOURCE: integral counts of both normalization lines, not the corrected N
-                  const source = beam?.mode === "SOURCE";
+                  const source = stmReportsIntegrals(beam?.mode);
                   document.getElementById("runNmuLines").textContent =
                       source ? ` (${beam.integrals.map(x => x.label).join(" / ")})` : "";
                   setCard("runNmu",

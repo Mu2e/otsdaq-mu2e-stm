@@ -109,7 +109,6 @@ function dqmStates(data) {
     const nominalRate = 1e6 / cfg.eventWindowUs;
     const lost = Number(w.lost_fraction) || 0;
     const drift = Math.abs(Number(t.clock_drift_ppm) || 0);
-    const pulseRate = Number(d.pulse_rate_hz) || 0;
     const count = v => Number(v) || 0;
     return {
         flow: rate < DQM_THRESHOLDS.rate.min ? "bad"
@@ -123,8 +122,9 @@ function dqmStates(data) {
         header: count(i.header_errors) > 0 ? "bad" : "ok",
         flags: count(i.bad_data_flags) + count(i.missing_flags) > 0 ? "warn" : "ok",
         rawLength: count(i.raw_length_errors) > 0 ? "warn" : "ok",
-        pulse: events > 0 && ((cfg.minPulseRate > 0 && pulseRate < cfg.minPulseRate) ||
-                              (cfg.maxPulseRate > 0 && pulseRate > cfg.maxPulseRate)) ? "warn" : "ok",
+        // The producer judges the pulse rate over pulse_rate_window_s of live time,
+        // not per status interval (a low-rate detector often has no pulse in one).
+        pulse: data?.alarms?.pulse_rate_error ? "warn" : "ok",
         stale: data?.stale ? "bad" : "ok"
     };
 }
@@ -225,6 +225,11 @@ function getSystemState(data) {
 // (contributes_to_nmu false).
 //   BEAM:   347 keV, 844 keV (check), 1809 keV
 //   SOURCE: Cs-137 662 keV, Co-60 1332 keV (check), Eu-152 344 keV
+//   BACKGROUND (per detector, calibration monitor only, nothing contributes to N):
+//     HPGe 207mPb 570 keV, 511 keV (check), 207mPb 1064 keV
+//     LaBr Pb-214 352 keV, 511 keV (check), Bi-214 609 keV
+// Newer producers mark each slot with role "main" / "check"; older ones only
+// with contributes_to_nmu, which is the same in BEAM and SOURCE.
 // Each entry: name, energy (exactly as in the JSON, so lookups by energy match),
 // contributes, label ("347 keV", "Cs-137 662 keV") and key (integer keV, the
 // suffix of the producer's per-line JSON keys such as yield_347, validation_844).
@@ -238,14 +243,23 @@ function stmLineLabel(name, energy) {
     const keV = Math.round(Number(energy)) + " keV";
     const parts = String(name ?? "").split("_");
     if (parts.length < 2 || parts[0] === "Mu2e") return keV;
-    return parts[0].replace(/^([A-Za-z]+)(\d+)$/, "$1-$2") + " " + keV;
+    return parts[0].replace(/^([A-Za-z]+)(\d+)(m?)$/, "$1-$2$3") + " " + keV;
 }
+
+// Main (non-check) slot of a JSON line, see above.
+function stmIsMainLine(line) {
+    return line?.role ? line.role === "main" : !!line?.contributes_to_nmu;
+}
+
+// SOURCE and BACKGROUND report the integral (net) counts of the main lines;
+// only BEAM reports N_mu. BACKGROUND has no normalization at all.
+function stmReportsIntegrals(mode) { return mode === "SOURCE" || mode === "BACKGROUND"; }
 
 // Snapshots written before the mode existed have no `mode`: they are BEAM.
 function stmLineSet(snapshot) {
     const raw = snapshot?.normalization?.run?.lines;
     const lines = (Array.isArray(raw) && raw.length > 0)
-        ? raw.map(l => ({ name: l.name, energy: Number(l.energy_keV), contributes: !!l.contributes_to_nmu }))
+        ? raw.map(l => ({ name: l.name, energy: Number(l.energy_keV), contributes: stmIsMainLine(l) }))
         : STM_BEAM_LINES;
     const all = lines.map(l => ({ ...l, label: stmLineLabel(l.name, l.energy), key: String(Math.round(l.energy)) }));
     return {
@@ -258,8 +272,8 @@ function stmLineSet(snapshot) {
 
 // Reported normalization quantity of a mode: stopped muons (BEAM) or the
 // integral counts of the normalization lines (SOURCE).
-function stmNormSymbolHtml(mode) { return mode === "SOURCE" ? "integral counts" : "N<sub>μ</sub>"; }
-function stmNormSymbolText(mode) { return mode === "SOURCE" ? "integral counts" : "Nμ"; }
+function stmNormSymbolHtml(mode) { return stmReportsIntegrals(mode) ? "integral counts" : "N<sub>μ</sub>"; }
+function stmNormSymbolText(mode) { return stmReportsIntegrals(mode) ? "integral counts" : "Nμ"; }
 
 // Integer counts with thousands separators, "--" when missing.
 function stmFormatCounts(v) { return v === null || v === undefined ? "--" : Math.round(v).toLocaleString(); }
@@ -284,7 +298,7 @@ function stmLineIntegrals(norm, lineSet) {
 function stmApplyModeLabels(mode) {
     document.querySelectorAll(".stm-nsym").forEach(el => { el.innerHTML = stmNormSymbolHtml(mode); });
     document.querySelectorAll(".stm-mode-word").forEach(el => {
-        el.textContent = mode === "SOURCE" ? "Source" : "Beam";
+        el.textContent = mode === "SOURCE" ? "Source" : mode === "BACKGROUND" ? "Background" : "Beam";
     });
 }
 
@@ -422,6 +436,33 @@ function getNormalizationDir(detector = getDetector()) {
     return getBasePath() + "json/normalization/" + detector + "/";
 }
 
+// Per-bin arrays (histogram, residuals, fft_power) of mostly-zero spectra are
+// written sparse: {n, segments:[[first, [values...]], ...]}. Expand them back
+// to plain arrays; plain arrays (older producers, simulators) pass through.
+function stmExpandBins(x) {
+    if (Array.isArray(x) || !x || typeof x !== "object" || !Number.isInteger(x.n)) return x;
+    const out = new Array(x.n).fill(0);
+    for (const [first, values] of x.segments ?? []) {
+        values.forEach((v, k) => { if (first + k < x.n) out[first + k] = v; });
+    }
+    return out;
+}
+
+function stmExpandSnapshot(snapshot) {
+    for (const which of ["run", "subrun"]) {
+        const spec = snapshot?.spectrum?.[which];
+        if (!spec) continue;
+        for (const key of ["histogram", "residuals", "fft_power"]) {
+            if (key in spec) spec[key] = stmExpandBins(spec[key]);
+        }
+        const base = snapshot?.baseline?.[which];
+        for (const key of ["samples_hist", "diffs_hist"]) {
+            if (base?.[key]) base[key].counts = stmExpandBins(base[key].counts);
+        }
+    }
+    return snapshot;
+}
+
 async function fetchJSONNoCache(url) {
     const res = await fetch(url + "?_=" + Date.now(), { cache: "no-store" });
     if (!res.ok) {
@@ -446,7 +487,7 @@ async function fetchNormalizationSnapshot(lastKey = null, detector = getDetector
     if (!snapshot || typeof snapshot !== "object" || !snapshot.spectrum || !snapshot.normalization) {
         throw new Error(`snapshot ${pointer.file} is missing spectrum/normalization`);
     }
-    return { key, snapshot };
+    return { key, snapshot: stmExpandSnapshot(snapshot) };
 }
 
 // Latest snapshot, cached: pages polling every second only re-download the
@@ -490,7 +531,7 @@ async function fetchSnapshot(run, subrun, detector = getDetector()) {
     if (!snapshot || typeof snapshot !== "object" || !snapshot.spectrum || !snapshot.normalization) {
         throw new Error(`snapshot ${file} is missing spectrum/normalization`);
     }
-    return snapshot;
+    return stmExpandSnapshot(snapshot);
 }
 
 // Entries of run_<R>/history.jsonl, one per subrun (the last line wins when a
@@ -761,14 +802,40 @@ function showSnapshotWarning(text) {
     el.style.display = text ? "" : "none";
 }
 
-// erf, Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7): enough for display.
+// erfc, Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7, relative for x >= 0): enough for display.
+function stmErfc(x) {
+    const ax = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * ax);
+    const y = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t +
+               0.254829592) * t * Math.exp(-ax * ax);
+    return x < 0 ? 2 - y : y;
+}
+
 function stmErf(x) {
-    const s = x < 0 ? -1 : 1;
-    x = Math.abs(x);
-    const t = 1 / (1 + 0.3275911 * x);
-    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t +
-                    0.254829592) * t * Math.exp(-x * x);
-    return s * y;
+    return 1 - stmErfc(x);
+}
+
+// CDF at d = x - centroid of the low-energy tail component (Gaussian sigma
+// convolved with a low-side exponential of slope tau), as the producer's tailCdf.
+function stmTailCdf(d, sigma, tau) {
+    const gauss = 0.5 * stmErfc(-d / (Math.SQRT2 * sigma));
+    const v = d / sigma + sigma / tau;
+    if (v > 8) {
+        const v2 = v * v;
+        return gauss + Math.exp(-0.5 * d * d / (sigma * sigma)) / (v * Math.sqrt(2 * Math.PI)) *
+            (1 - 1 / v2 + 3 / (v2 * v2));
+    }
+    return gauss + Math.exp(d / tau + 0.5 * sigma * sigma / (tau * tau)) * 0.5 * stmErfc(v / Math.SQRT2);
+}
+
+// The producer's line shape in bin i: (1 - f) Gaussian + f low-energy tail of
+// slope tailSlope sigmas (peak.tail_fraction, resolution.tail_slope_sigma).
+function stmLineFraction(i, binWidth, mean, sigma, tailFraction, tailSlope) {
+    const gauss = stmBinFraction(i, binWidth, mean, sigma);
+    if (!(tailFraction > 0) || !(tailSlope > 0)) return gauss;
+    const tau = tailSlope * sigma, lo = i * binWidth - mean;
+    return (1 - tailFraction) * gauss +
+        tailFraction * (stmTailCdf(lo + binWidth, sigma, tau) - stmTailCdf(lo, sigma, tau));
 }
 
 // Fraction of a unit-area Gaussian in histogram bin i (same as the producer).
@@ -785,6 +852,36 @@ function stmCalibration(spectrum) {
     return (Number.isFinite(a) && a !== 0 && Number.isFinite(b)) ? { a, b } : null;
 }
 
+// ===== Spectrum plot x range =====
+// Spectrum plots run from where the data starts, rounded down to a hundred, to
+// the end of the histogram (adc_max), rounded up to a hundred; in ADC, or in keV
+// on the calibrated energy plot.
+
+// ADC at the lower edge of the bin where the data starts: the bin holding the
+// first 0.1% of the counts, so a few stray low-ADC counts do not pull the axis
+// down to 0. -1 for an empty histogram.
+function stmSpectrumStartADC(hist, adcPerBin, fraction = 0.001) {
+    const total = hist.reduce((s, v) => s + (Number(v) || 0), 0);
+    if (!(total > 0)) return -1;
+    const target = Math.max(1, fraction * total);
+    let sum = 0;
+    for (let i = 0; i < hist.length; i++) {
+        sum += Number(hist[i]) || 0;
+        if (sum >= target) return i * adcPerBin;
+    }
+    return -1;
+}
+
+// Round down to a hundred, never below 0.
+function floorToHundred(v) {
+    return Number.isFinite(v) ? Math.max(0, Math.floor(v / 100) * 100) : 0;
+}
+
+// Round up to a hundred, never below 0.
+function ceilToHundred(v) {
+    return Number.isFinite(v) ? Math.max(0, Math.ceil(v / 100) * 100) : 0;
+}
+
 // FWHM [keV] of the producer's resolution model at energy E [keV].
 function stmFwhmKeV(spectrum, energy) {
     const r = spectrum?.resolution || {};
@@ -793,10 +890,11 @@ function stmFwhmKeV(spectrum, energy) {
     return Math.sqrt(noise * noise + stat * stat * e + (drift * e) * (drift * e));
 }
 
-// The producer's fitted model per bin: global background, replaced around each
-// beam line by that line's local background
-//   max(1, global) * (p0 + p1 t + p2 t^2 + p3 t^3),  t = (adc - centre_adc) / half_width_adc,
-// plus the bin-integrated peaks.
+// The producer's fitted model per bin: global background, replaced in each line's
+// fit window by that line's background
+//   max(1, global) * (p0 + p1 t + p2 t^2 + p3 t^3),  t = (adc - centre_adc) / half_width_adc
+// (current producers fit p0 + p1 t, p2 = p3 = 0), plus the bin-integrated lines
+// (Gaussian + optional low-energy tail).
 function stmFitModel(spectrum) {
     const hist = spectrum?.histogram;
     const cal = stmCalibration(spectrum);
@@ -846,14 +944,18 @@ function stmFitModel(spectrum) {
             model[i] = Math.max(0, g * (c[0] + t * (c[1] + t * (c[2] + t * c[3]))));
         }
     }
+    const res = spectrum.resolution || {};
+    const tailSlope = Number(res.tail_slope_sigma) || 0;
     for (const p of (spectrum.peaks || [])) {
         const mean = Number(p.mean), sigma = Number(p.sigma), area = Number(p.area);
+        const tailFraction = Number(p.tail_fraction) || 0;  // per line: f0 + f1 * E
         if (!p.found || !(sigma > 0) || !(area > 0) || !Number.isFinite(mean)) continue;
-        const first = Math.max(0, Math.floor((mean - 8 * sigma) / w) - 1);
+        const reach = tailFraction > 0 && tailSlope > 0 ? 4 * tailSlope * sigma : 0;
+        const first = Math.max(0, Math.floor((mean - 8 * sigma - reach) / w) - 1);
         const last = Math.min(hist.length - 1, Math.floor((mean + 8 * sigma) / w) + 1);
         for (let i = first; i <= last; i++) {
             if (windowsOnly && model[i] === null) continue;  // tails outside the window
-            model[i] += area * stmBinFraction(i, w, mean, sigma);
+            model[i] += area * stmLineFraction(i, w, mean, sigma, tailFraction, tailSlope);
         }
     }
     return model;
@@ -870,6 +972,12 @@ function getActiveAlarms(data) {
     return Object.entries(data.alarms || {})
         .filter(([_, v]) => v === true)
         .map(([k]) => k);
+}
+
+// Worst severity of the active alarms: "bad", "warn" or "ok". Only "bad" turns a
+// status box red and sounds the alarm; warnings alone show amber.
+function alarmLevel(data) {
+    return worstState(...getActiveAlarms(data).map(getAlarmSeverity));
 }
 
 // ===== Card helper =====
@@ -1084,13 +1192,45 @@ function applyTheme(theme) {
     updateThemeUI();
 }
 
+// Dataset colours: the bright dark-mode colour and its darker light-mode
+// counterpart (>= 3:1 on the light cards, most >= 4.5:1). applyThemeToChart
+// swaps any dataset colour found here to the current theme's version.
+const STM_THEME_COLORS = [
+    ["#00e5ff", "#006b7a"],  // cyan data
+    ["#ffcc00", "#8a5a00"],  // yellow points / warn
+    ["#00ffaa", "#065f46"],  // green ok
+    ["#4caf50", "#1b5e20"],
+    ["#7ee787", "#2e7d32"],
+    ["#ff9800", "#8a4200"],  // orange warn
+    ["#ff9f43", "#c2410c"],  // fit model
+    ["#ff6b6b", "#b3261e"],  // red
+    ["#ff5252", "#a31515"],
+    ["#f44336", "#9b1c1c"],
+    ["#9e9e9e", "#5f6b7a"]   // neutral grey (baseline diagnostic)
+];
+
+function stmThemeColor(color, light = document.documentElement.classList.contains("light")) {
+    if (typeof color !== "string") return color;
+    const c = color.toLowerCase();
+    for (const [dark, lite] of STM_THEME_COLORS) {
+        if (c === dark || c === lite) return light ? lite : dark;
+    }
+    return color;
+}
+
 // Recolour one Chart.js chart for the current theme. toggleTheme() calls this
-// for every chart a page lists in window.charts. A page may define its own
-// applyThemeToChart() after this script to override it.
+// for every chart a page lists in window.charts, and it runs once on page load.
+// A page may define its own applyThemeToChart() after this script to override it.
 function applyThemeToChart(chart) {
     if (!chart || !chart.options) return;
 
     const light = document.documentElement.classList.contains("light");
+
+    for (const ds of chart.data?.datasets || []) {
+        for (const key of ["borderColor", "backgroundColor", "pointBackgroundColor", "pointBorderColor"]) {
+            if (typeof ds[key] === "string") ds[key] = stmThemeColor(ds[key], light);
+        }
+    }
     const text = light ? "#111" : "#eee";
     const grid = light ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.2)";
 
@@ -1105,6 +1245,14 @@ function applyThemeToChart(chart) {
 
     chart.update("none");
 }
+
+// Charts are built with the dark-mode colours; in light mode swap them once
+// the page's scripts have run.
+window.addEventListener("load", () => {
+    if (document.documentElement.classList.contains("light") && window.charts) {
+        window.charts.forEach(c => applyThemeToChart(c));
+    }
+});
 
 function toggleTheme() {
     const root = document.documentElement;
@@ -1192,7 +1340,10 @@ function updateBanner(data) {
 
     banner.classList.remove("ok", "warn", "bad");
 
-    if (hasAlarm || data.stale) {
+    // Red and sound only for "bad" alarms or stalled data; warnings are amber.
+    const level = data.stale ? "bad" : alarmLevel(data);
+
+    if (level === "bad") {
         banner.classList.add("bad");
 
         banner.innerHTML = `
@@ -1202,6 +1353,16 @@ function updateBanner(data) {
         updateTabTitle(data, "alarm", badKeys.length);
 
         playAlarm();
+    } else if (hasAlarm) {
+        banner.classList.add("warn");
+
+        banner.innerHTML = `
+            Run ${run}.${subrun} | <span class="${spillClass}">${spillText}</span> | ${outdatedText}${badKeys.map(formatAlarm).join(" | ")}
+            <span class="time">(${time})</span>
+        `;
+        updateTabTitle(data, "alarm", badKeys.length);
+
+        stopAlarm();
     } else {
         banner.classList.add(outdatedText ? "warn" : "ok");
 

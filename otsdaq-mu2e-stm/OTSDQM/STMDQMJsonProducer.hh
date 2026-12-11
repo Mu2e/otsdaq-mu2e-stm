@@ -133,6 +133,13 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		    fhicl::Comment("pulse_rate_error above this PH rate per live second [Hz]; "
 		                   "0 disables"),
 		    1.0e6};
+		fhicl::Atom<double> pulseRateWindowSeconds{
+		    fhicl::Name("pulseRateWindowSeconds"),
+		    fhicl::Comment("pulse_rate_error is judged on the PH pulses summed over at "
+		                   "least this much live time [s], not on each status "
+		                   "interval: a low-rate detector (e.g. HPGe with a source) "
+		                   "often has no pulse in one short interval"),
+		    5.0};
 		fhicl::Atom<int> debugRawHeaders{
 		    fhicl::Name("debugRawHeaders"),
 		    fhicl::Comment("Print the header and decoded fields of the first N RAW "
@@ -213,6 +220,14 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 		// Alarms of the last closed interval
 		std::array<bool, kNumAlarms> alarms{};
 
+		// Pulse rate judged over pulseRateWindowSeconds of live time: the pulses
+		// and live time summed so far, and the last judged rate and alarm, which
+		// hold until the next judgement.
+		uint64_t ratePulses = 0;
+		double   rateLiveSeconds = 0.0;
+		bool     rateJudged = false, pulseRateAlarm = false;
+		double   judgedPulseRate = 0.0, judgedLiveSeconds = 0.0;
+
 		// Alarm log entries not yet written; they belong to run lastRun.
 		std::vector<std::string> alarmBuffer;
 
@@ -251,7 +266,9 @@ class STMDQMJsonProducer : public art::EDAnalyzer
 	void        writeTrendJson(int ch, ChannelState const& s, int run) const;
 	std::string makeTrendPath(int ch) const;
 	std::array<bool, kNumAlarms> evaluateAlarms(Counters const& c,
-	                                            Metrics const&  m) const;
+	                                            Metrics const&  m,
+	                                            bool            pulseRateAlarm) const;
+	void judgePulseRate(ChannelState& s, Counters const& w, Metrics const& m) const;
 	void                         closeInterval(
 	    int ch, ChannelState& s, int run, int subrun, bool onSpill, TimePoint now);
 
