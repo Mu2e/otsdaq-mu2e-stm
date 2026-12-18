@@ -28,6 +28,12 @@ class STMDAQSupervisor : public CoreSupervisorBase
 	void stopDAQ();
 
   private:
+	// Stop steps are ordered across subsystems (see
+	// otsdaq-mu2e/doc/Start_and_Stop_Step_Ordering.md). The CFO stops event generation at
+	// the system ready-for-stop step; the STM DAQ stops this many steps after that (same
+	// as the DTCs), and the ARTDAQSupervisors one step later.
+	static const unsigned int STOP_SUBSYSTEM_ITERATION_OFFSET_STM_DAQ = 1;
+
 	// Core DAQ objects
 	std::shared_ptr<STMfrontend> stmFE_;
 
