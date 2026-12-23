@@ -48,6 +48,14 @@ void STMDAQSupervisor::transitionConfiguring(toolbox::Event::Reference e)
 	failureReported_ = false;
 	stop::reset_stops();
 
+	if(stmFE_)
+	{
+		__SUP_COUT__ << "STMDAQ already configured, skipping reconfigure (halt first)"
+		             << __E__;
+		CoreSupervisorBase::transitionConfiguring(e);
+		return;
+	}
+
 	if(configured_)
 	{
 		Config::getInstance().reinit();
@@ -82,9 +90,17 @@ void STMDAQSupervisor::transitionStarting(toolbox::Event::Reference e)
 
 	CoreSupervisorBase::transitionStarting(e);
 
+	if(daqStarted_)
+	{
+		__SUP_COUT__ << "STMDAQ already started, skipping start (stop first)" << __E__;
+		return;
+	}
+
 	stop::reset_stops();
 	// Start STMDAQ
+	stmFE_->run_reset_readout();
 	stmFE_->start_stmdaq();
+	daqStarted_ = true;
 }
 
 //==============================================================================
@@ -118,6 +134,8 @@ void STMDAQSupervisor::transitionHalting(toolbox::Event::Reference e)
 
 	std::string commandResponse = StringMacros::exec("pgrep -f app.py | xargs kill -9");
 
+	daqStarted_ = false;
+
 	CoreSupervisorBase::transitionHalting(e);
 }
 
@@ -125,16 +143,45 @@ void STMDAQSupervisor::transitionStopping(toolbox::Event::Reference e)
 {
 	__SUP_COUT__ << "transitionStopping" << std::endl;
 
-	stop::trigger_user_stop();
+	// Stop steps are ordered across subsystems (CFO stops event generation -> DTCs and
+	// STM DAQ stop -> artdaq stops): subsystem-iterations under a top-level, plain
+	// iterations when standalone. The STM DAQ keeps reading until the CFO has stopped
+	// event generation, i.e. until STOP_SUBSYSTEM_ITERATION_OFFSET_STM_DAQ steps after
+	// the system ready-for-stop step.
+	const unsigned int systemMaxReady =
+	    RunControlStateMachine::getMaxReadyForEventGenerationStopIteration();
+	const unsigned int stmDaqStopIteration =
+	    systemMaxReady + STOP_SUBSYSTEM_ITERATION_OFFSET_STM_DAQ;
+	const unsigned int stopIteration =
+	    RunControlStateMachine::getSubsystemSyncStepIndex();
 
-	// Close thread manager but leave FE
-	if(stmFE_)
+	if(stopIteration < stmDaqStopIteration)
 	{
-		stmFE_->close_threads();
-		stmFE_->run_reset_readout();
+		__SUP_COUT_INFO__ << "Delaying STM DAQ stop until stop step "
+		                  << stmDaqStopIteration << " (now " << stopIteration
+		                  << ", event generation stops at step " << systemMaxReady << ")"
+		                  << __E__;
+		RunControlStateMachine::indicateSubsystemSyncStepWork();
+		return;
 	}
 
-	stop::reset_stops();
+	if(stopIteration == stmDaqStopIteration)
+	{
+		__SUP_COUT_INFO__ << "Stopping STM DAQ at stop step " << stopIteration << __E__;
+
+		stop::trigger_user_stop();
+
+		// Close thread manager but leave FE
+		if(stmFE_)
+		{
+			stmFE_->close_threads();
+		}
+
+		stop::reset_stops();
+
+		daqStarted_ = false;
+	}
+	// else the STM DAQ was already stopped at its step; others are still stopping
 
 	CoreSupervisorBase::transitionStopping(e);
 }

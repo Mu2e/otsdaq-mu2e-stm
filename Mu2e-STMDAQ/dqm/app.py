@@ -81,7 +81,7 @@ navbar = html.Div([
     dcc.Link("Overview", href="/", className="nav-link"),
     dcc.Link("Raw data", href="/raw-data", className="nav-link"),
     dcc.Link("Baseline and noise", href="/adc-baseline", className="nav-link"),
-    dcc.Link("Peak data", href="/peak-data", className="nav-link"),
+    dcc.Link("Pulse data", href="/peak-data", className="nav-link"),
     dcc.Link("DAQ info", href="/daq-info", className="nav-link"),
     dcc.Link("Logs", href="/logs", className="nav-link"),
     # html.Button("Clear Histos", id="clear-button", className="nav-button")
@@ -171,7 +171,7 @@ def update_active_nav(pathname):
         ("Overview",            "/"),
         ("Raw data",            "/raw-data"),
         ("Baseline and noise",  "/adc-baseline"),
-        ("Peak data",           "/peak-data"),
+        ("Pulse data",           "/peak-data"),
         ("DAQ info",            "/daq-info"),
         ("Logs",                "/logs"),
     ]

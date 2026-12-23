@@ -45,18 +45,18 @@ def run_worker(task_queue, result_queue, core_id):
             print(f"DQM peaks worker received shutdown signal. Exiting...")
 
         try:
-            status, hist_all, hist_window = draw_peaks()
-            result_queue.put((status, hist_all, hist_window))
+            status, hist_all, hist_window, rate = draw_peaks()
+            result_queue.put((status, hist_all, hist_window, rate))
         except Exception as e:
             print(f"Error in peaks worker: {e}")
-            result_queue.put((None, None, None))
+            result_queue.put((None, None, None, None))
 
 
 def initialise_plot():
 
     empty_peak = go.Figure(layout=dict(
                 title=dict(
-                    text=f"Histogram of peak heights",
+                    text=f"Histogram of pulse heights",
                     font=dict(size=20, family="Arial", color="black"),
                     x=0.5,  # Center title (optional)
                     xanchor="center",
@@ -89,22 +89,25 @@ def draw_peaks():
     
     empty_all = initialise_plot()
     empty_all.update_layout(
-            title=f"Histogram of peaks since start of run")
+            title=f"Histogram of pulses since start of run")
     empty_window = initialise_plot()
     empty_window.update_layout(
-            title=f"Histogram of {window_s} s of peaks")
+            title=f"Histogram of {window_s} s of pulses")
 
     # Read the memory block and extract data
     data, status = reader.read_updated()
     if not data:
-        return status, empty_all, empty_window
+        return status, empty_all, empty_window, None
     elif len(data) != 3 and data == "no update":
-        return status, dash.no_update, dash.no_update
+        return status, dash.no_update, dash.no_update, dash.no_update
 
     ((timestamp_ns, nbins), hist_all, hist_window) = data
     
     # Get date and time from timestamp
     dt = datetime.fromtimestamp(timestamp_ns / 1e9)
+
+    # Pulse frequency (pulses per second) from the window histogram
+    pulse_rate = float(np.sum(hist_window)) / window_s if window_s > 0 else None
 
     # --- Draw peak hist ---
     peak_all = go.Figure(empty_all)
@@ -113,7 +116,7 @@ def draw_peaks():
         x=bin_centres,
     ))
     peak_all.update_layout(
-            title=f"Histogram of peaks since start of run",
+            title=f"Histogram of pulses since start of run",
             yaxis=dict(
                 autorange = "max"
     ))
@@ -124,11 +127,11 @@ def draw_peaks():
         x=bin_centres
     ))
     peak_window.update_layout(
-            title=f"Histogram of {window_s} s of peaks",
+            title=f"Histogram of {window_s} s of pulses",
             yaxis=dict(
                 autorange= "max"
     ))
 
 
-    return status, peak_all, peak_window
+    return status, peak_all, peak_window, pulse_rate
 

@@ -4,7 +4,7 @@ import plotly.graph_objs as go
 from worker_manager import manager
 
 # Register this script as a Dash page 
-dash.register_page(__name__, path="/peak-data", name="Peak Data", layout=lambda: layout())
+dash.register_page(__name__, path="/peak-data", name="Pulse Data", layout=lambda: layout())
 
 # Lazy-loaded layout function to reduce startup cost
 def layout():
@@ -21,6 +21,12 @@ def layout():
             ], style={"marginLeft": "auto", "display": "flex", "alignItems": "center", "gap": "5px"})
         ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "padding": "0 5px", "marginBottom": "10px"}),
         
+        # Pulse frequency
+        html.Div([
+            html.Span("Pulse frequency: ", style={"color": "black", "fontWeight": "bold"}),
+            html.Span(id="peak-rate", children="-")
+        ], style={"padding": "0 5px", "marginBottom": "10px", "fontSize": "20px"}),
+
         html.Div([
             # Main graph showing all peak data 
             html.Div(
@@ -55,6 +61,7 @@ def layout():
     Output("peak-status", "data"),
     Output("peak-all-hist", "figure"),
     Output("peak-window-hist", "figure"),
+    Output("peak-rate", "children"),
     Input("peak-url", "pathname"),
     Input("peak-interval-component", "n_intervals"),
 )
@@ -64,17 +71,25 @@ def update_peak(pathname, n):
     This callback only runs when the user is on this specific page.
     """
     if pathname != "/peak-data":
-        return "", dash.no_update, dash.no_update
+        return "", dash.no_update, dash.no_update, dash.no_update
 
     task_queue, result_queue = manager.get_queues("peaks")
     task_queue.put(True)
     
-    status, all_histogram, window_histogram = result_queue.get()
+    status, all_histogram, window_histogram, rate = result_queue.get()
 
     if all_histogram is None:
-        return status, dash.no_update, dash.no_update
+        return status, dash.no_update, dash.no_update, dash.no_update
 
-    return status, all_histogram, window_histogram
+    if rate is None:
+        rate_text = "-"
+    elif isinstance(rate, (int, float)):
+        rate_text = f"{rate:,.1f} pulses/s"
+    else:
+        # dash.no_update (a different instance after crossing the queue)
+        rate_text = dash.no_update
+
+    return status, all_histogram, window_histogram, rate_text
 
 
 # Show the current read status message above the graph
@@ -94,6 +109,6 @@ def update_peak_status(status):
     if status == "waiting for shared memory":
         return "No shared memory connection...", {"color": "red", "fontWeight": "bold"}
     elif status == "waiting for new data":
-        return "Waiting for peak data...", {"color": "red", "fontWeight": "bold"}
+        return "Waiting for pulse data...", {"color": "red", "fontWeight": "bold"}
     else:
-        return "Receiving peak data...", {"color": "green", "fontWeight": "bold"}
+        return "Receiving pulse data...", {"color": "green", "fontWeight": "bold"}
