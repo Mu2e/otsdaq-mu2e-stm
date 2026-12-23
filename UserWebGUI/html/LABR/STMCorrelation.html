@@ -109,9 +109,37 @@
     <script>
 
 
+      // History: trends/stm_trend_<det>.json (STMDQMJsonProducer, one point per trendInterval,
+      // kept across page reloads). Without a trend file for this run the page falls back to
+      // the points it sees while open (one per new status file).
       const MAX_POINTS = 120;
       let labels = [], driftData = [], dtcData = [], adcData = [];
       let lastTimestamp = null;
+      let trend = null, lastTrendPoll = 0;
+
+      async function pollTrend(run) {
+          try {
+              const t = await fetchJSONNoCache(getBasePath() + `json/trends/stm_trend_${getDetector()}.json`);
+              // a file from the previous run stays until the first bin of this one closes
+              trend = Number(t?.run) === Number(run) && Array.isArray(t.timestamp) && t.timestamp.length ? t : null;
+          } catch {
+              trend = null;
+          }
+      }
+
+      function setSeries(lab, drift, dtc, adc, note) {
+          // points shown when there are few, so a single point is visible too
+          const r = lab.length < 30 ? 3 : 0;
+          for (const ch of [driftChart, mismatchChart]) {
+              ch.data.labels = lab;
+              ch.data.datasets.forEach(d => { d.pointRadius = r; });
+          }
+          driftChart.data.datasets[0].data = drift;
+          mismatchChart.data.datasets[0].data = dtc; mismatchChart.data.datasets[1].data = adc;
+          driftChart.update(); mismatchChart.update();
+          document.getElementById("driftTitle").textContent = "Clock Drift (ppm)" + note;
+          document.getElementById("mismatchTitle").textContent = "Clock Mismatches per Interval" + note;
+      }
 
       function themeColors() {
           const light = document.documentElement.classList.contains("light");
@@ -160,17 +188,28 @@
               setCardSub("adcMismatchSub", `run ${totals.adc_mismatches ?? 0}; max |dev| ${totals.max_adc_deviation ?? 0} ticks`);
               setCard("cleanSteps", (t.clean_steps ?? 0).toLocaleString(), (t.clean_steps ?? 0) > 0 ? "ok" : "warn");
 
-              if (data.timestamp !== lastTimestamp) {
+              const newStatus = data.timestamp !== lastTimestamp;
+              if (newStatus) {
                   lastTimestamp = data.timestamp;
                   labels.push(new Date(data.timestamp * 1000).toLocaleTimeString());
                   driftData.push(drift);
                   dtcData.push(t.dtc_mismatches ?? 0);
                   adcData.push(t.adc_mismatches ?? 0);
                   if (labels.length > MAX_POINTS) { labels.shift(); driftData.shift(); dtcData.shift(); adcData.shift(); }
-                  driftChart.data.labels = labels; driftChart.data.datasets[0].data = driftData; driftChart.update();
-                  mismatchChart.data.labels = labels;
-                  mismatchChart.data.datasets[0].data = dtcData; mismatchChart.data.datasets[1].data = adcData;
-                  mismatchChart.update();
+              }
+              if (newStatus || Date.now() - lastTrendPoll > 5000) {
+                  lastTrendPoll = Date.now();
+                  await pollTrend(data.run);
+                  if (trend) {
+                      const n = trend.timestamp.length, arr = k => Array.isArray(trend[k]) ? trend[k] : [];
+                      setSeries(trend.timestamp.map(x => new Date(x * 1000).toLocaleTimeString()),
+                                // null = too few clean steps in that bin: a gap
+                                arr("clock_drift_ppm").slice(0, n), arr("dtc_mismatches").slice(0, n),
+                                arr("adc_mismatches").slice(0, n),
+                                ` — run ${trend.run}, ${trend.trend_interval_s ?? "?"} s bins (${n})`);
+                  } else {
+                      setSeries(labels, driftData, dtcData, adcData, " — since page opened");
+                  }
               }
 
               renderAlarms("alarms", data.alarms || {}, DQM_ALARMS.clocks);

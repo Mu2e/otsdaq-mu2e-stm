@@ -136,7 +136,7 @@
   </div>
 
   <div class="trend-section">
-    <h2 class="trend-sec-title">Spectrum lines <span class="trend-sec-sub">one point per completed subrun</span></h2>
+    <h2 class="trend-sec-title">Spectrum lines <span class="trend-sec-sub">one point per completed subrun<span class="hist-run"></span></span></h2>
     <div class="trend-row cols-2">
       <div class="card">
         <div class="card-head"><h3>Line centroid shift (keV)</h3><span class="trend-now" id="calNow">--</span></div>
@@ -151,7 +151,7 @@
 
   <div class="trend-section">
     <h2 class="trend-sec-title">Baseline — rough diagnostic <span class="trend-sec-sub">one point per completed subrun ·
-      from the non-prescaled RAW windows only; not the DAQ baseline and not used in any fit</span></h2>
+      from the non-prescaled RAW windows only; not the DAQ baseline and not used in any fit<span class="hist-run"></span></span></h2>
     <div class="trend-row cols-2">
       <div class="card">
         <div class="card-head"><h3>Baseline median (ADC)</h3><span class="trend-now" id="baseNow">--</span></div>
@@ -195,6 +195,8 @@ let trendMissing = false;       // producer writes no trend file: use the fallba
 let fallback = emptyFallback();
 let history = [];               // history.jsonl entries of the current run
 let historyKey = null;          // "run/subrun" of the newest snapshot read
+let historyRun = null;          // run whose history.jsonl is shown
+let historyNote = "";
 let beam = null;                // getBeamHealth of the newest snapshot
 let currentRun = null;
 let lastTrendPoll = 0;
@@ -379,24 +381,47 @@ function drawFlowAndTiming(data, st, cfg) {
 }
 
 //  Spectrum lines (history.jsonl)
+// Which run's spectrum history to show: the status run if it has snapshots, else the newest
+// run with snapshots (the two streams can be on different runs, e.g. at a run change). If
+// that run has completed fewer than 2 subruns, the run before it is shown instead (one point
+// is no trend). The section titles name the run shown.
 async function pollHistory(run) {
-    let snapshot = null;
+    let index = null;
     try {
-        snapshot = await getLatestNormalizationSnapshot();
+        index = await fetchSnapshotIndex();   // newest run first
     } catch (err) {
-        console.warn("Trends: normalization snapshot unavailable:", err);
+        console.warn("Trends: snapshot index unavailable:", err);
     }
-    if (!snapshot || Number(snapshot.run) !== Number(run)) {
-        beam = null;
-        history = [];
-        historyKey = null;
+    if (!index || !index.length) {
+        beam = null; history = []; historyKey = null; historyRun = null; historyNote = "";
         return;
     }
-    beam = getBeamHealth(snapshot);
-    const key = snapshot.run + "/" + snapshot.subrun;
+    let k = index.findIndex(r => r.run === Number(run));
+    if (k < 0) k = 0;
+    let note = Number(index[k].run) !== Number(run) ? ` · status is run ${run}` : "";
+    if (index[k].subruns.length < 2 && k + 1 < index.length) {
+        note = ` · run ${index[k].run} has ${index[k].subruns.length} subrun so far`;
+        k += 1;
+    }
+    const pick = index[k], lastSub = Math.max(...pick.subruns);
+    const key = pick.run + "/" + lastSub;
+    historyNote = note;
     if (key === historyKey) return;
+    try {
+        beam = getBeamHealth(await fetchSnapshot(pick.run, lastSub));
+    } catch (err) {
+        console.warn("Trends: snapshot unavailable:", err);
+        beam = null; history = []; historyKey = null; historyRun = null;
+        return;
+    }
     historyKey = key;
-    history = (await fetchRunHistory(snapshot.run)) ?? [];
+    historyRun = pick.run;
+    history = (await fetchRunHistory(pick.run)) ?? [];
+}
+
+function showHistoryRun() {
+    const text = historyRun !== null ? ` · run ${historyRun} (${history.length} subruns)${historyNote}` : "";
+    document.querySelectorAll(".hist-run").forEach(el => { el.textContent = text; });
 }
 
 function shiftState(shift, tolerance) {
@@ -506,6 +531,7 @@ async function update() {
         drawFlowAndTiming(data, st, cfg);
         drawSpectrumLines();
         drawBaseline();
+        showHistoryRun();
         updateBanner(data);
 
         document.getElementById("lastUpdate").textContent =

@@ -88,7 +88,7 @@ void ROCStoppingTargetMonitorInterface::setDTCLinkEnabled(bool               ena
 	__FE_COUT__ << transition << ": DTC link " << linkID_
 	            << " TransmitEnable=" << linkEnable.TransmitEnable
 	            << " ReceiveEnable=" << linkEnable.ReceiveEnable << __E__;
-}  // end setDTCLinkEnabled()
+}
 
 //==================================================================================================
 void ROCStoppingTargetMonitorInterface::configure(void)
