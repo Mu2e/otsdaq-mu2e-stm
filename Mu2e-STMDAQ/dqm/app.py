@@ -4,6 +4,7 @@ from dash import html, dcc, page_container, callback, Output, Input  # HTML and 
 import dash_mantine_components as dmc      # For alerts
 import psutil                                # Used to pin process to CPU core
 import os                                    # For environment variable access
+import socket                                # Host name for channel detection
 import xml.etree.ElementTree as ET           # For parsing XML configuration files
 
 from utils.config import get_xml_node_value
@@ -18,26 +19,45 @@ app = dash.Dash(__name__,
                 prevent_initial_callbacks=True,
                 )
 
- # Attempt to extract the value of <stm><stmdaq_starting_core>
+ # Extract the value of <stm><stmdaq_starting_core>
 core_id = int(get_xml_node_value("stmdaq_starting_core"))
-dqm_core_id = core_id+15
+
+
+def last_physical_cores(numa_node, n):
+    """Return the last n physical (non-hyperthread) cores of a NUMA node.
+    Out of the way of DAQ.
+    """
+    with open(f"/sys/devices/system/node/node{numa_node}/cpulist") as f:
+        first_range = f.read().strip().split(",")[0]  # e.g. "24-47" (physical cores)
+    lo, hi = (int(x) for x in first_range.split("-"))
+    return list(range(max(lo, hi - n + 1), hi + 1))
 
 # Get channel for port number setting
-expanded_path = os.path.expandvars("${HOSTNAME}")
-if expanded_path == get_xml_node_value("ch0_host"):
+def short_host(h):
+    h = h.split(".")[0]
+    return h[:-len("-data")] if h.endswith("-data") else h
+
+this_host = short_host(socket.gethostname())
+if this_host == short_host(get_xml_node_value("ch0_host")):
     channel = 0
     name = "HPGe"
     port_num = 8050
-    dqm_core_id += 24 #Numa 1 for HPGe
-elif expanded_path == get_xml_node_value("ch1_host"):
+    numa_node = 1
+elif this_host == short_host(get_xml_node_value("ch1_host")):
     channel = 1
     name = "LaBr3"
     port_num = 8060
+    numa_node = 0
 else:
     raise Exception("Not an STM data channel server")
 
+# Keep the DQM on the same NUMA node as the DAQ shared memory, but no overlap
+# Cores: [Dash + alarms + cpu_speeds, raw_data + peaks, baseline]
+dqm_cores = last_physical_cores(numa_node, 3)
+dqm_core_id = dqm_cores[0]
 
-# Attempt to pin this process to the specified CPU core
+
+# Pin this process to the specified CPU core
 p = psutil.Process()  # Get current process
 try:
     p.cpu_affinity([dqm_core_id])  # Set CPU affinity
@@ -46,11 +66,11 @@ except Exception as e:
     print(f"Warning: Could not set CPU affinity: {e}")
 
 # Add workers and assign cores
-manager.add_worker("raw_data", worker_raw_data, core_id=dqm_core_id+1)
-manager.add_worker("baseline", worker_baseline, core_id=dqm_core_id+2)
-manager.add_worker("peaks", worker_peaks, core_id=dqm_core_id+3)
-manager.add_worker("cpu_speeds", worker_cpu, core_id=dqm_core_id+4)
-manager.add_worker("alarms", worker_alarms, core_id=dqm_core_id+5)
+manager.add_worker("raw_data", worker_raw_data, core_id=dqm_cores[1])
+manager.add_worker("baseline", worker_baseline, core_id=dqm_cores[2])
+manager.add_worker("peaks", worker_peaks, core_id=dqm_cores[1])
+manager.add_worker("cpu_speeds", worker_cpu, core_id=dqm_cores[0])
+manager.add_worker("alarms", worker_alarms, core_id=dqm_cores[0])
 
 
 # Top bar with title on the left and logos on the right
