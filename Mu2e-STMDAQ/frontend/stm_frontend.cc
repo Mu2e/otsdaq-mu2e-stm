@@ -106,9 +106,5 @@ void STMfrontend::wait()
 
 int STMfrontend::return_channel()
 {
-	int channel = 1;
-	if(stm->master_config.host == stm->fw_config.ctrl_srvr)
-		channel = 0;
-
-	return channel;
+	return stm->master_config.ch_num;
 }

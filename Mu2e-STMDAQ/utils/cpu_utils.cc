@@ -3,6 +3,7 @@
 // Include CPU utils header
 #include "Mu2e-STMDAQ/utils/async_logger.hh"
 #include "Mu2e-STMDAQ/utils/cpu_utils.hh"
+#include "Mu2e-STMDAQ/config/include/master_config.hh"
 
 // Define static members for singleton management
 std::shared_ptr<cpu_utils> cpu_utils::instance = nullptr;
@@ -23,6 +24,8 @@ void cpu_utils::log(const std::string& msg, int level)
 	std::lock_guard<std::mutex> lock(log_mutex);
 	if(logger)
 		logger->log(msg, level);
+	else if(role == CpuRole::ArtDAQ)
+		std::cout << "[STM_BR] " << msg << std::endl;  // boardreader sets no logger; stdout goes to its log
 	else
 		pending_logs.emplace_back(msg, level);
 }
@@ -57,21 +60,16 @@ cpu_utils::cpu_utils(const Config& cfg_, CpuRole role_)
 	if(max_cores == 0)
 		max_cores = 1;
 
-	// Set to NUMA node socket
+	// Boardreader takes other numa socket from stmdaq
+	const int stmdaq_socket = master_info::get_daq_socket(master_info::channel_from_host(cfg));
 	if(role == CpuRole::Standalone)
 	{
-		socket_id =
-		    EnvVars::expand("${HOSTNAME}") == cfg.getValue<std::string>("stm.ch0_host")
-		        ? 1
-		        : 0;
+		socket_id        = stmdaq_socket;
 		starting_core_id = cfg.getValue<int>("stm.stmdaq_starting_core");
 	}
 	else
 	{
-		socket_id =
-		    EnvVars::expand("${HOSTNAME}") == cfg.getValue<std::string>("stm.ch0_host")
-		        ? 0
-		        : 1;
+		socket_id        = 1 - stmdaq_socket;
 		starting_core_id = cfg.getValue<int>("stm.artdaq_starting_core");
 	}
 
@@ -90,6 +88,20 @@ cpu_utils::cpu_utils(const Config& cfg_, CpuRole role_)
 // Main interface: assigns a core to the calling thread and returns the core ID
 size_t cpu_utils::get_next_core(const std::string& name)
 {
+	// A thread name that already has a core keeps it (threads are recreated
+	if(role == CpuRole::ArtDAQ)
+	{
+		std::unique_lock<std::mutex> lock(tracking_mutex);
+		auto                         it = named_cores.find(name);
+		if(it != named_cores.end())
+		{
+			const size_t core_id = it->second;
+			lock.unlock();
+			pin_thread_to_core(core_id, name);
+			return core_id;
+		}
+	}
+
 	// Atomically increment counter and compute core ID using modulo wraparound
 	const size_t local_id     = next_core_id.fetch_add(1);
 	const size_t logical_core = (starting_core_id + local_id) % allowed_cores.size();
@@ -110,6 +122,9 @@ size_t cpu_utils::get_next_core(const std::string& name)
 		{
 			used_cores.insert(core_id);
 		}
+
+		if(role == CpuRole::ArtDAQ)
+			named_cores.emplace(name, core_id);
 
 		// Warn if we've assigned more threads than available cores
 		if(used_cores.size() > allowed_cores.size())

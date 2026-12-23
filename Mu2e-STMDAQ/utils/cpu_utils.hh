@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -61,6 +62,9 @@ private:
 
   // Set of all physical CPU cores that have been assigned so far
   std::unordered_set<size_t> used_cores;
+
+  // ArtDAQ core given to each thread name, and reassigned at start
+  std::unordered_map<std::string, size_t> named_cores;
 
   // NUMA socket assigned to this application
   //Socket socket_id;

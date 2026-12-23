@@ -1,6 +1,12 @@
 #ifndef MASTER_CONFIG_HH_
 #define MASTER_CONFIG_HH_
 
+#include <unistd.h>
+
+#include <climits>
+#include <stdexcept>
+#include <string>
+
 // Environment variable code
 #include "Mu2e-STMDAQ/utils/EnvVars.hh"
 // Include config file
@@ -25,17 +31,47 @@ struct master_info{
   // Use software simulation as data source
   const bool use_sw_sim;
 
+  // Full host name from gethostname(). ${HOSTNAME} is not used: it is a shell variable
+  // and is missing in processes started by artdaq (e.g. the boardreader).
+  static std::string this_host()
+  {
+    char name[HOST_NAME_MAX + 1] = {};
+    gethostname(name, sizeof(name) - 1);
+    return name;
+  }
+
+  // Host name without domain or "-data" suffix: "mu2e-stm-01-data.fnal.gov" -> "mu2e-stm-01"
+  static std::string short_host(std::string h)
+  {
+    h = h.substr(0, h.find('.'));
+    const std::string suffix = "-data";
+    if (h.size() > suffix.size() &&
+        h.compare(h.size() - suffix.size(), suffix.size(), suffix) == 0)
+      h.resize(h.size() - suffix.size());
+    return h;
+  }
+
   static int compute_ch_num(const std::string& host,
                             const std::string& ch0_host,
                             const std::string& ch1_host)
   {
-    if (host == ch0_host) return 0;
-    if (host == ch1_host) return 1;
+    if (short_host(host) == short_host(ch0_host)) return 0;
+    if (short_host(host) == short_host(ch1_host)) return 1;
     throw std::runtime_error(
-      "master_info: HOSTNAME '" + host +
+      "master_info: host '" + host +
       "' does not match stm.ch0_host ('" + ch0_host +
       "') or stm.ch1_host ('" + ch1_host + "')"
     );
+  }
+
+  // The one place that decides which STM channel this host runs: 0 = HPGe, 1 = LaBr.
+  // Needs only the Config, so it can be called before the logger or STMdata exist
+  // (cpu_utils, AsyncLogger) and from the artdaq boardreader.
+  static int channel_from_host(const Config& cfg)
+  {
+    return compute_ch_num(this_host(),
+                          cfg.getValue<std::string>("stm.ch0_host"),
+                          cfg.getValue<std::string>("stm.ch1_host"));
   }
 
   static std::string compute_ch_name(int ch_num)
@@ -49,7 +85,7 @@ struct master_info{
   
   // Constructor
   master_info(Config& cfg, const std::shared_ptr<AsyncLogger> logger) :
-    host(EnvVars::expand("${HOSTNAME}")), // Server host name
+    host(this_host()), // Server host name
     ch0_host(cfg.getValue<std::string>("stm.ch0_host")), // Channel 0 host name
     ch1_host(cfg.getValue<std::string>("stm.ch1_host")), // Channel 1 host name 
     ch_num(compute_ch_num(host, ch0_host, ch1_host)), // Channel number

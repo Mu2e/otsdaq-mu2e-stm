@@ -1,5 +1,6 @@
 // Async logger header
 #include "Mu2e-STMDAQ/utils/async_logger.hh"
+#include "Mu2e-STMDAQ/config/include/master_config.hh"
 
 // Constructor
 AsyncLogger::AsyncLogger(const Config& cfg, const std::shared_ptr<cpu_utils>& cpu_)
@@ -15,10 +16,8 @@ AsyncLogger::AsyncLogger(const Config& cfg, const std::shared_ptr<cpu_utils>& cp
 	// Get the log directory
 	std::string log_dir = EnvVars::expand("${LOG_DIR}");
 	// Get channel
-	std::string host    = EnvVars::expand("${HOSTNAME}");
-	std::string channel = "LaBr";
-	if(host == cfg.getValue<std::string>("stm.ch0_host"))
-		channel = "HPGe";
+	// (log file names keep "LaBr"; master_info::ch_name is "Labr" for data files)
+	std::string channel = master_info::channel_from_host(cfg) == 0 ? "HPGe" : "LaBr";
 	// Get log file name
 	std::string log_file = cfg.getValue<std::string>("stm.write_data.logfile") + "_" +
 	                       channel + "_" + date_time + ".log";
